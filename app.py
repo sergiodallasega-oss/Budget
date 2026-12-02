@@ -146,6 +146,89 @@ def delete_movimento(mov_id: int):
     send_action({"action": "delete", "id": int(mov_id)})
 
 
+def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) -> pd.DataFrame:
+    df_sub = df_anno_base.copy()
+    if tipo_filtro != "Tutti":
+        df_sub = df_sub[df_sub["Tipo"] == tipo_filtro]
+
+    if df_sub.empty:
+        return pd.DataFrame()
+
+    mesi_presenti = sorted(df_sub["Mese_Num"].dropna().unique().astype(int).tolist())
+    mesi_presenti = [m for m in mesi_presenti if 1 <= m <= 12]
+    nomi_mesi = [MESI_ITA[m] for m in mesi_presenti]
+
+    def agg_mese(gruppo_df: pd.DataFrame) -> dict:
+        per_mese = gruppo_df.groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+        riga = {MESI_ITA[m]: float(per_mese.get(m, 0.0)) for m in mesi_presenti}
+        tot_anno = sum(riga.values())
+        riga["Totale Anno"] = tot_anno
+        riga["Media Mensile"] = tot_anno / max(len(mesi_presenti), 1)
+        return riga
+
+    righe = []
+    for tipo_val, g_tipo in df_sub.groupby("Tipo", sort=True):
+        for blocco_val, g_blocco in g_tipo.groupby("Blocco", sort=True):
+            for macro_val, g_macro in g_blocco.groupby("Macro_Categoria", sort=True):
+                for sub_val, g_sub in g_macro.groupby("Sottocategoria", sort=True):
+                    base_vals = agg_mese(g_sub)
+                    righe.append({
+                        "Voce": f"    • {sub_val}",
+                        "Tipo": tipo_val,
+                        "Blocco": blocco_val,
+                        "Macro Categoria": macro_val,
+                        "Sottocategoria": sub_val,
+                        "Livello": "Dettaglio",
+                        **base_vals,
+                    })
+
+                macro_vals = agg_mese(g_macro)
+                righe.append({
+                    "Voce": f"  ▸ Totale {macro_val}",
+                    "Tipo": tipo_val,
+                    "Blocco": blocco_val,
+                    "Macro Categoria": macro_val,
+                    "Sottocategoria": "",
+                    "Livello": "Subtotale Macro",
+                    **macro_vals,
+                })
+
+            blocco_vals = agg_mese(g_blocco)
+            righe.append({
+                "Voce": f"■ Totale Blocco: {blocco_val}",
+                "Tipo": tipo_val,
+                "Blocco": blocco_val,
+                "Macro Categoria": "",
+                "Sottocategoria": "",
+                "Livello": "Subtotale Blocco",
+                **blocco_vals,
+            })
+
+    # Calcolo Saldo Netto mensile sull'intero anno base (Entrate - Uscite)
+    ent_mese = df_anno_base[df_anno_base["Tipo"] == "Entrate"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+    usc_mese = df_anno_base[df_anno_base["Tipo"] == "Uscite"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+    saldo_vals = {}
+    for m in mesi_presenti:
+        saldo_vals[MESI_ITA[m]] = float(ent_mese.get(m, 0.0)) - float(usc_mese.get(m, 0.0))
+    tot_saldo = sum(saldo_vals.values())
+    saldo_vals["Totale Anno"] = tot_saldo
+    saldo_vals["Media Mensile"] = tot_saldo / max(len(mesi_presenti), 1)
+
+    righe.append({
+        "Voce": "⚖️ SALDO NETTO MENSILE (Entrate - Uscite)",
+        "Tipo": "Riepilogo",
+        "Blocco": "",
+        "Macro Categoria": "",
+        "Sottocategoria": "",
+        "Livello": "Saldo Netto",
+        **saldo_vals,
+    })
+
+    colonne_finali = ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
+    df_out = pd.DataFrame(righe)
+    return df_out[colonne_finali]
+
+
 st.title("📊 Budget Sergio — Web App")
 
 try:
@@ -356,31 +439,35 @@ with tab_pivot:
         with col_b:
             tipo_filtro = st.selectbox("Filtra per Tipo", ["Tutti", "Entrate", "Uscite"])
 
-        df_anno = df_mov[df_mov["Anno"] == anno_sel].copy()
-        if tipo_filtro != "Tutti":
-            df_anno = df_anno[df_anno["Tipo"] == tipo_filtro]
-
-        if df_anno.empty:
-            st.info("Nessun dato per i filtri selezionati.")
+        df_anno_base = df_mov[df_mov["Anno"] == anno_sel].copy()
+        if df_anno_base.empty:
+            st.info("Nessun dato per l'anno selezionato.")
         else:
-            pivot = pd.pivot_table(
-                df_anno,
-                values="Importo_Num",
-                index=["Tipo", "Blocco", "Macro_Categoria", "Sottocategoria"],
-                columns="Mese_Num",
-                aggfunc="sum",
-                fill_value=0.0,
-            )
-            mesi_presenti = [m for m in range(1, 13) if m in pivot.columns]
-            pivot = pivot[mesi_presenti]
-            pivot.rename(columns=MESI_ITA, inplace=True)
-            pivot["Totale Anno"] = pivot.sum(axis=1)
-            pivot["Media Mensile"] = pivot["Totale Anno"] / max(len(mesi_presenti), 1)
+            pivot_display = build_riepilogo_con_subtotali(df_anno_base, tipo_filtro)
+            if pivot_display.empty:
+                st.info("Nessun dato per i filtri selezionati.")
+            else:
+                num_cols = [c for c in pivot_display.columns if c not in ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"]]
 
-            st.dataframe(pivot.style.format("{:.2f}"), use_container_width=True)
+                def evidenzia_righe(row):
+                    liv = row["Livello"]
+                    if liv == "Saldo Netto":
+                        return ["background-color: #1f3a2d; font-weight: bold"] * len(row)
+                    if liv == "Subtotale Blocco":
+                        return ["background-color: #243447; font-weight: bold"] * len(row)
+                    if liv == "Subtotale Macro":
+                        return ["background-color: #2c2f36; font-weight: 600"] * len(row)
+                    return [""] * len(row)
 
-            ent_anno = df_mov[(df_mov["Anno"] == anno_sel) & (df_mov["Tipo"] == "Entrate")]["Importo_Num"].sum()
-            usc_anno = df_mov[(df_mov["Anno"] == anno_sel) & (df_mov["Tipo"] == "Uscite")]["Importo_Num"].sum()
+                styled = (
+                    pivot_display.style
+                    .apply(evidenzia_righe, axis=1)
+                    .format({col: "{:.2f}" for col in num_cols})
+                )
+                st.dataframe(styled, use_container_width=True, hide_index=True)
+
+            ent_anno = df_anno_base[df_anno_base["Tipo"] == "Entrate"]["Importo_Num"].sum()
+            usc_anno = df_anno_base[df_anno_base["Tipo"] == "Uscite"]["Importo_Num"].sum()
             m1, m2, m3 = st.columns(3)
             m1.metric("Totale Entrate", f"€ {ent_anno:,.2f}")
             m2.metric("Totale Uscite", f"€ {usc_anno:,.2f}")
