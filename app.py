@@ -1,3 +1,4 @@
+from datetime import datetime
 import pandas as pd
 import plotly.express as px
 import requests
@@ -52,17 +53,27 @@ def load_data():
         df_mov["Anno"] = pd.to_numeric(df_mov["Anno"], errors="coerce").fillna(0).astype(int)
         df_mov["Mese_Num"] = pd.to_numeric(df_mov["Mese_Num"], errors="coerce").fillna(0).astype(int)
         df_mov["ID_Num"] = pd.to_numeric(df_mov["ID"], errors="coerce").fillna(0).astype(int)
+        df_mov["Data_Str"] = df_mov["Data_Inserimento"].astype(str).str.slice(0, 10)
     else:
         df_mov["Importo_Num"] = pd.Series(dtype=float)
         df_mov["ID_Num"] = pd.Series(dtype=int)
+        df_mov["Data_Str"] = pd.Series(dtype=str)
 
     return df_cat, df_mov
 
 
-def append_movimento(df_mov, data_ins, tipo, blocco, macro, sottocat, importo, note):
+def send_action(payload: dict):
     url = st.secrets["apps_script_url"]
-    token = st.secrets["apps_script_token"]
+    payload["token"] = st.secrets["apps_script_token"]
+    resp = requests.post(url, json=payload, timeout=20)
+    resp.raise_for_status()
+    res = resp.json()
+    if "error" in res:
+        raise PermissionError(res["error"])
+    return res
 
+
+def append_movimento(df_mov, data_ins, tipo, blocco, macro, sottocat, importo, note):
     anno = data_ins.year
     mese_num = data_ins.month
     mese_nome = MESI_ITA[mese_num]
@@ -91,12 +102,37 @@ def append_movimento(df_mov, data_ins, tipo, blocco, macro, sottocat, importo, n
         macro,
         sottocat,
     ]
+    send_action({"action": "append", "row": row})
 
-    resp = requests.post(url, json={"token": token, "row": row}, timeout=20)
-    resp.raise_for_status()
-    res = resp.json()
-    if "error" in res:
-        raise PermissionError(res["error"])
+
+def update_movimento(row_orig, data_ins, tipo, blocco, macro, sottocat, importo, note):
+    anno = data_ins.year
+    mese_num = data_ins.month
+    mese_nome = MESI_ITA[mese_num]
+    mov_id = int(row_orig["ID_Num"])
+    prog = int(pd.to_numeric(row_orig.get("Progressivo", 1), errors="coerce") or 1)
+
+    row = [
+        mov_id,
+        data_ins.strftime("%Y-%m-%d"),
+        anno,
+        mese_num,
+        mese_nome,
+        blocco,
+        macro,
+        sottocat,
+        note.strip(),
+        format_importo_csv(importo),
+        prog,
+        tipo,
+        macro,
+        sottocat,
+    ]
+    send_action({"action": "update", "id": mov_id, "row": row})
+
+
+def delete_movimento(mov_id: int):
+    send_action({"action": "delete", "id": int(mov_id)})
 
 
 st.title("📊 Budget Sergio — Web App")
@@ -108,7 +144,12 @@ except Exception as e:
     st.exception(e)
     st.stop()
 
-tab_ins, tab_pivot, tab_grafici = st.tabs(["➕ Inserimento", "📋 Tabelle Mesi/Anni", "📈 Grafici"])
+tab_ins, tab_storico, tab_pivot, tab_grafici = st.tabs([
+    "➕ Inserimento",
+    "📜 Storico / Modifica",
+    "📋 Tabelle Mesi/Anni",
+    "📈 Grafici",
+])
 
 # --- TAB 1: INSERIMENTO ---
 with tab_ins:
@@ -145,7 +186,119 @@ with tab_ins:
             st.success("Movimento salvato correttamente!")
             st.rerun()
 
-# --- TAB 2: TABELLE RIASSUNTIVE ---
+# --- TAB 2: STORICO / MODIFICA / ELIMINA ---
+with tab_storico:
+    st.subheader("Storico movimenti")
+    if df_mov.empty:
+        st.info("Nessun movimento presente.")
+    else:
+        f1, f2, f3 = st.columns(3)
+        with f1:
+            anni_st = ["Tutti"] + sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+            anno_st = st.selectbox("Anno", anni_st, key="st_anno")
+        with f2:
+            mesi_st = ["Tutti"] + [MESI_ITA[m] for m in range(1, 13)]
+            mese_st = st.selectbox("Mese", mesi_st, key="st_mese")
+        with f3:
+            cerca_txt = st.text_input("Cerca (categoria o note)", key="st_cerca")
+
+        df_st = df_mov.sort_values("ID_Num", ascending=False).copy()
+        if anno_st != "Tutti":
+            df_st = df_st[df_st["Anno"] == anno_st]
+        if mese_st != "Tutti":
+            df_st = df_st[df_st["Mese"] == mese_st]
+        if cerca_txt.strip():
+            q = cerca_txt.strip().lower()
+            mask_q = (
+                df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q)
+                | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q)
+                | df_st["Note"].astype(str).str.lower().str.contains(q)
+            )
+            df_st = df_st[mask_q]
+
+        colonne_vis = ["ID_Num", "Data_Str", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
+        st.dataframe(
+            df_st[colonne_vis].rename(columns={"ID_Num": "ID", "Data_Str": "Data", "Importo_Num": "Importo (€)"}),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.divider()
+        st.subheader("✏️ Modifica o 🗑️ Elimina un movimento")
+
+        if df_st.empty:
+            st.info("Nessun movimento corrisponde ai filtri sopra.")
+        else:
+            opzioni_mov = {
+                int(r["ID_Num"]): f"ID {int(r['ID_Num'])} | {r['Data_Str']} | {r['Macro_Categoria']} - {r['Sottocategoria']} | € {r['Importo_Num']:.2f}"
+                for _, r in df_st.head(100).iterrows()
+            }
+            id_scelto = st.selectbox(
+                "Seleziona movimento (mostrati i primi 100 filtrati)",
+                options=list(opzioni_mov.keys()),
+                format_func=lambda x: opzioni_mov[x],
+            )
+            riga_sel = df_mov[df_mov["ID_Num"] == id_scelto].iloc[0]
+
+            try:
+                data_default = datetime.strptime(str(riga_sel["Data_Str"]), "%Y-%m-%d").date()
+            except ValueError:
+                data_default = datetime.today().date()
+
+            ec1, ec2, ec3 = st.columns(3)
+            with ec1:
+                edit_data = st.date_input("Data", value=data_default, key=f"ed_data_{id_scelto}")
+            with ec2:
+                tipi_ed = sorted(df_cat["Tipo"].dropna().unique().tolist())
+                idx_tipo = tipi_ed.index(riga_sel["Tipo"]) if riga_sel["Tipo"] in tipi_ed else 0
+                edit_tipo = st.selectbox("Tipo", tipi_ed, index=idx_tipo, key=f"ed_tipo_{id_scelto}")
+            with ec3:
+                edit_imp = st.number_input(
+                    "Importo (€)",
+                    min_value=0.0,
+                    value=float(riga_sel["Importo_Num"]),
+                    step=1.0,
+                    format="%.2f",
+                    key=f"ed_imp_{id_scelto}",
+                )
+
+            df_e1 = df_cat[df_cat["Tipo"] == edit_tipo]
+            blocchi_ed = sorted(df_e1["Blocco"].dropna().unique().tolist())
+            idx_blocco = blocchi_ed.index(riga_sel["Blocco"]) if riga_sel["Blocco"] in blocchi_ed else 0
+            edit_blocco = st.selectbox("Blocco", blocchi_ed, index=idx_blocco, key=f"ed_blocco_{id_scelto}")
+
+            df_e2 = df_e1[df_e1["Blocco"] == edit_blocco]
+            macro_ed = sorted(df_e2["Macro_Categoria"].dropna().unique().tolist())
+            idx_macro = macro_ed.index(riga_sel["Macro_Categoria"]) if riga_sel["Macro_Categoria"] in macro_ed else 0
+            edit_macro = st.selectbox("Macro Categoria", macro_ed, index=idx_macro, key=f"ed_macro_{id_scelto}")
+
+            df_e3 = df_e2[df_e2["Macro_Categoria"] == edit_macro]
+            sub_ed = sorted(df_e3["Sottocategoria"].dropna().unique().tolist())
+            idx_sub = sub_ed.index(riga_sel["Sottocategoria"]) if riga_sel["Sottocategoria"] in sub_ed else 0
+            edit_sub = st.selectbox("Sottocategoria", sub_ed, index=idx_sub, key=f"ed_sub_{id_scelto}")
+
+            note_attuale = "" if pd.isna(riga_sel["Note"]) else str(riga_sel["Note"])
+            edit_note = st.text_input("Note", value=note_attuale, key=f"ed_note_{id_scelto}")
+
+            b_upd, b_del = st.columns(2)
+            with b_upd:
+                if st.button("💾 Salva modifiche", type="primary", use_container_width=True):
+                    if edit_imp <= 0:
+                        st.warning("L'importo deve essere maggiore di zero.")
+                    else:
+                        update_movimento(riga_sel, edit_data, edit_tipo, edit_blocco, edit_macro, edit_sub, edit_imp, edit_note)
+                        st.cache_data.clear()
+                        st.success(f"Movimento ID {id_scelto} aggiornato!")
+                        st.rerun()
+            with b_del:
+                conferma_del = st.checkbox("Conferma eliminazione definitiva", key=f"chk_del_{id_scelto}")
+                if st.button("🗑️ Elimina movimento", disabled=not conferma_del, use_container_width=True):
+                    delete_movimento(id_scelto)
+                    st.cache_data.clear()
+                    st.success(f"Movimento ID {id_scelto} eliminato!")
+                    st.rerun()
+
+# --- TAB 3: TABELLE RIASSUNTIVE ---
 with tab_pivot:
     st.subheader("Tabella riassuntiva mensile per anno")
     if df_mov.empty:
@@ -188,7 +341,7 @@ with tab_pivot:
             m2.metric("Totale Uscite", f"€ {usc_anno:,.2f}")
             m3.metric("Saldo Netto", f"€ {ent_anno - usc_anno:,.2f}")
 
-# --- TAB 3: GRAFICI ---
+# --- TAB 4: GRAFICI ---
 with tab_grafici:
     st.subheader("Analisi grafica")
     if df_mov.empty:
