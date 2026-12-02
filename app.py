@@ -54,10 +54,15 @@ def load_data():
         df_mov["Mese_Num"] = pd.to_numeric(df_mov["Mese_Num"], errors="coerce").fillna(0).astype(int)
         df_mov["ID_Num"] = pd.to_numeric(df_mov["ID"], errors="coerce").fillna(0).astype(int)
         df_mov["Data_Str"] = df_mov["Data_Inserimento"].astype(str).str.slice(0, 10)
+        df_mov["Periodo"] = df_mov.apply(
+            lambda r: f"{int(r['Mese_Num']):02d}/{int(r['Anno'])}" if int(r["Anno"]) > 0 and int(r["Mese_Num"]) > 0 else str(r["Data_Str"])[:7],
+            axis=1,
+        )
     else:
         df_mov["Importo_Num"] = pd.Series(dtype=float)
         df_mov["ID_Num"] = pd.Series(dtype=int)
         df_mov["Data_Str"] = pd.Series(dtype=str)
+        df_mov["Periodo"] = pd.Series(dtype=str)
 
     return df_cat, df_mov
 
@@ -80,10 +85,9 @@ def send_action(payload: dict):
     return res
 
 
-def append_movimento(df_mov, data_ins, tipo, blocco, macro, sottocat, importo, note):
-    anno = data_ins.year
-    mese_num = data_ins.month
+def append_movimento(df_mov, anno, mese_num, tipo, blocco, macro, sottocat, importo, note):
     mese_nome = MESI_ITA[mese_num]
+    data_rif = date(anno, mese_num, 1)
 
     next_id = int(df_mov["ID_Num"].max()) + 1 if not df_mov.empty and "ID_Num" in df_mov.columns else 1
     if not df_mov.empty:
@@ -95,7 +99,7 @@ def append_movimento(df_mov, data_ins, tipo, blocco, macro, sottocat, importo, n
 
     row = [
         next_id,
-        data_ins.strftime("%Y-%m-%d"),
+        data_rif.strftime("%Y-%m-%d"),
         anno,
         mese_num,
         mese_nome,
@@ -161,13 +165,26 @@ tab_ins, tab_storico, tab_pivot, tab_grafici = st.tabs([
 # --- TAB 1: INSERIMENTO ---
 with tab_ins:
     st.subheader("Nuovo movimento")
-    c1, c2, c3 = st.columns(3)
+    oggi = date.today()
+    anni_opzioni = list(range(oggi.year - 2, oggi.year + 3))
+    idx_anno_oggi = anni_opzioni.index(oggi.year) if oggi.year in anni_opzioni else 0
+    mesi_opzioni = list(range(1, 13))
+    idx_mese_oggi = mesi_opzioni.index(oggi.month)
+
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
-        data_ins = st.date_input("Data inserimento", value=date.today())
+        anno_ins = st.selectbox("Anno", anni_opzioni, index=idx_anno_oggi)
     with c2:
+        mese_ins = st.selectbox(
+            "Mese",
+            mesi_opzioni,
+            index=idx_mese_oggi,
+            format_func=lambda m: f"{m:02d} - {MESI_ITA[m]}",
+        )
+    with c3:
         tipi_disp = sorted(df_cat["Tipo"].dropna().unique().tolist())
         tipo_sel = st.selectbox("Tipo", tipi_disp)
-    with c3:
+    with c4:
         importo_val = st.number_input("Importo (€)", min_value=0.0, step=1.0, format="%.2f")
 
     df_f1 = df_cat[df_cat["Tipo"] == tipo_sel]
@@ -188,7 +205,7 @@ with tab_ins:
         if importo_val <= 0:
             st.warning("Inserisci un importo maggiore di zero.")
         else:
-            append_movimento(df_mov, data_ins, tipo_sel, blocco_sel, macro_sel, sub_sel, importo_val, note_val)
+            append_movimento(df_mov, anno_ins, mese_ins, tipo_sel, blocco_sel, macro_sel, sub_sel, importo_val, note_val)
             st.cache_data.clear()
             st.success("Movimento salvato correttamente!")
             st.rerun()
@@ -200,11 +217,10 @@ with tab_ins:
     else:
         n_ultimi = st.selectbox("Numero di movimenti da mostrare", [5, 10, 20], index=0, key="ultimi_n")
         df_ultimi = df_mov.sort_values("ID_Num", ascending=False).head(n_ultimi).copy()
-        col_ult = ["ID_Num", "Data_Str", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
+        col_ult = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         st.dataframe(
             df_ultimi[col_ult].rename(columns={
                 "ID_Num": "ID",
-                "Data_Str": "Data",
                 "Macro_Categoria": "Macro Categoria",
                 "Importo_Num": "Importo (€)",
             }),
@@ -242,9 +258,9 @@ with tab_storico:
             )
             df_st = df_st[mask_q]
 
-        colonne_vis = ["ID_Num", "Data_Str", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
+        colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         st.dataframe(
-            df_st[colonne_vis].rename(columns={"ID_Num": "ID", "Data_Str": "Data", "Importo_Num": "Importo (€)"}),
+            df_st[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
             use_container_width=True,
             hide_index=True,
         )
@@ -256,7 +272,7 @@ with tab_storico:
             st.info("Nessun movimento corrisponde ai filtri sopra.")
         else:
             opzioni_mov = {
-                int(r["ID_Num"]): f"ID {int(r['ID_Num'])} | {r['Data_Str']} | {r['Macro_Categoria']} - {r['Sottocategoria']} | € {r['Importo_Num']:.2f}"
+                int(r["ID_Num"]): f"ID {int(r['ID_Num'])} | {r['Periodo']} | {r['Macro_Categoria']} - {r['Sottocategoria']} | € {r['Importo_Num']:.2f}"
                 for _, r in df_st.head(100).iterrows()
             }
             id_scelto = st.selectbox(
