@@ -67,7 +67,13 @@ def send_action(payload: dict):
     payload["token"] = st.secrets["apps_script_token"]
     resp = requests.post(url, json=payload, timeout=20)
     resp.raise_for_status()
-    res = resp.json()
+    raw_text = resp.text.strip()
+    if not raw_text:
+        raise RuntimeError("Apps Script ha restituito una risposta vuota.")
+    try:
+        res = resp.json()
+    except ValueError as exc:
+        raise RuntimeError(f"Risposta non JSON da Apps Script: {raw_text[:200]}") from exc
     if "error" in res:
         raise PermissionError(res["error"])
     return res
