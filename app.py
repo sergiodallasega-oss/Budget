@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 import pandas as pd
 import plotly.express as px
 import requests
@@ -67,14 +67,15 @@ def send_action(payload: dict):
     payload["token"] = st.secrets["apps_script_token"]
     resp = requests.post(url, json=payload, timeout=20)
     resp.raise_for_status()
-    raw_text = resp.text.strip()
+    raw_text = (resp.text or "").strip()
     if not raw_text:
-        raise RuntimeError("Apps Script ha restituito una risposta vuota.")
+        raise RuntimeError("Risposta vuota da Apps Script.")
     try:
         res = resp.json()
-    except ValueError as exc:
-        raise RuntimeError(f"Risposta non JSON da Apps Script: {raw_text[:200]}") from exc
-    if "error" in res:
+    except Exception:
+        clean_snippet = " ".join(raw_text[:250].split())
+        raise RuntimeError(f"Risposta non JSON da Apps Script: {clean_snippet}")
+    if isinstance(res, dict) and "error" in res:
         raise PermissionError(res["error"])
     return res
 
@@ -162,7 +163,7 @@ with tab_ins:
     st.subheader("Nuovo movimento")
     c1, c2, c3 = st.columns(3)
     with c1:
-        data_ins = st.date_input("Data inserimento")
+        data_ins = st.date_input("Data inserimento", value=date.today())
     with c2:
         tipi_disp = sorted(df_cat["Tipo"].dropna().unique().tolist())
         tipo_sel = st.selectbox("Tipo", tipi_disp)
@@ -191,6 +192,25 @@ with tab_ins:
             st.cache_data.clear()
             st.success("Movimento salvato correttamente!")
             st.rerun()
+
+    st.divider()
+    st.subheader("🕒 Ultimi movimenti inseriti")
+    if df_mov.empty:
+        st.info("Nessun movimento registrato al momento.")
+    else:
+        n_ultimi = st.selectbox("Numero di movimenti da mostrare", [5, 10, 20], index=0, key="ultimi_n")
+        df_ultimi = df_mov.sort_values("ID_Num", ascending=False).head(n_ultimi).copy()
+        col_ult = ["ID_Num", "Data_Str", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
+        st.dataframe(
+            df_ultimi[col_ult].rename(columns={
+                "ID_Num": "ID",
+                "Data_Str": "Data",
+                "Macro_Categoria": "Macro Categoria",
+                "Importo_Num": "Importo (€)",
+            }),
+            use_container_width=True,
+            hide_index=True,
+        )
 
 # --- TAB 2: STORICO / MODIFICA / ELIMINA ---
 with tab_storico:
@@ -249,7 +269,7 @@ with tab_storico:
             try:
                 data_default = datetime.strptime(str(riga_sel["Data_Str"]), "%Y-%m-%d").date()
             except ValueError:
-                data_default = datetime.today().date()
+                data_default = date.today()
 
             ec1, ec2, ec3 = st.columns(3)
             with ec1:
@@ -299,10 +319,13 @@ with tab_storico:
             with b_del:
                 conferma_del = st.checkbox("Conferma eliminazione definitiva", key=f"chk_del_{id_scelto}")
                 if st.button("🗑️ Elimina movimento", disabled=not conferma_del, use_container_width=True):
-                    delete_movimento(id_scelto)
-                    st.cache_data.clear()
-                    st.success(f"Movimento ID {id_scelto} eliminato!")
-                    st.rerun()
+                    try:
+                        delete_movimento(id_scelto)
+                        st.cache_data.clear()
+                        st.success(f"Movimento ID {id_scelto} eliminato!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Errore durante l'eliminazione: {e}")
 
 # --- TAB 3: TABELLE RIASSUNTIVE ---
 with tab_pivot:
