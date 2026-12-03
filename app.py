@@ -166,7 +166,7 @@ with tab_annuale:
             fig_annual = go.Figure()
             fig_annual.add_trace(go.Bar(
                 x=chart_data["Anno"], y=chart_data["Entrate"],
-                name="Entrate", marker_color="#2F9E44", marker_line_width=0,
+                name="Entrate", marker_color="#2E8B57", marker_line_width=0,
                 opacity=0.92,
                 text=[format_euro_it(v) for v in chart_data["Entrate"]],
                 textposition="outside", cliponaxis=False,
@@ -175,7 +175,7 @@ with tab_annuale:
             ))
             fig_annual.add_trace(go.Bar(
                 x=chart_data["Anno"], y=chart_data["Uscite"],
-                name="Uscite", marker_color="#E8590C", marker_line_width=0,
+                name="Uscite", marker_color="#B7791F", marker_line_width=0,
                 opacity=0.92,
                 text=[format_euro_it(v) for v in chart_data["Uscite"]],
                 textposition="outside", cliponaxis=False,
