@@ -196,10 +196,18 @@ def build_riepilogo_blocchi(df_anno: pd.DataFrame) -> pd.DataFrame:
         riga["Media Mensile"] = riga["Totale Anno"] / max(len(mesi), 1)
         righe.append(riga)
 
+    riga_totale_uscite = {"Voce": "Totale Uscite"}
+    uscite = df_anno[df_anno["Tipo"] == "Uscite"]
+    for m in mesi:
+        riga_totale_uscite[MESI_ITA[m]] = float(uscite.loc[uscite["Mese_Num"] == m, "Importo_Num"].sum())
+    riga_totale_uscite["Totale Anno"] = sum(riga_totale_uscite[n] for n in nomi_mesi)
+    riga_totale_uscite["Media Mensile"] = riga_totale_uscite["Totale Anno"] / max(len(mesi), 1)
+    righe.append(riga_totale_uscite)
+
     riga_diff = {"Voce": "Differenza (Entrate - Uscite)"}
     for m in mesi:
         entrate_mese = entrate.loc[entrate["Mese_Num"] == m, "Importo_Num"].sum()
-        uscite_mese = df_anno.loc[(df_anno["Tipo"] == "Uscite") & (df_anno["Mese_Num"] == m), "Importo_Num"].sum()
+        uscite_mese = uscite.loc[uscite["Mese_Num"] == m, "Importo_Num"].sum()
         riga_diff[MESI_ITA[m]] = float(entrate_mese - uscite_mese)
     riga_diff["Totale Anno"] = sum(riga_diff[n] for n in nomi_mesi)
     riga_diff["Media Mensile"] = riga_diff["Totale Anno"] / max(len(mesi), 1)
@@ -216,6 +224,8 @@ def stile_tabella_blocchi(df):
             stile = ["background-color: #dff3e6; color: #14532d; font-weight: 700; border-bottom: 1px solid #a7d7b7"] * len(row)
         elif voce.startswith("Uscita - "):
             stile = ["background-color: #fff1ee; color: #7f1d1d; border-bottom: 1px solid #f1b7ad"] * len(row)
+        elif voce == "Totale Uscite":
+            stile = ["background-color: #fde2df; color: #c0392b; font-weight: 800; border-top: 2px solid #c0392b; border-bottom: 2px solid #c0392b"] * len(row)
         else:
             stile = ["background-color: #eef2f7; color: #172b4d; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"] * len(row)
 
