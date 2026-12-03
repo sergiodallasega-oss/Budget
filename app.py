@@ -168,48 +168,62 @@ with tab_annuale:
                 x=chart_data["Anno"], y=chart_data["Entrate"],
                 name="Entrate", marker_color="#2F9E44", marker_line_width=0,
                 opacity=0.92,
-                text=[f"€ {format_numero_it(v)}" for v in chart_data["Entrate"]],
+                text=[format_euro_it(v) for v in chart_data["Entrate"]],
                 textposition="outside", cliponaxis=False,
-                hovertemplate="<b>Entrate</b><br>%{x}: € %{y:,.2f}<extra></extra>
-",
+                customdata=[format_euro_it(v) for v in chart_data["Entrate"]],
+                hovertemplate="<b>Entrate</b><br>Anno %{x}<br>%{customdata}<extra></extra>",
             ))
             fig_annual.add_trace(go.Bar(
                 x=chart_data["Anno"], y=chart_data["Uscite"],
                 name="Uscite", marker_color="#E8590C", marker_line_width=0,
                 opacity=0.92,
-                text=[f"€ {format_numero_it(v)}" for v in chart_data["Uscite"]],
+                text=[format_euro_it(v) for v in chart_data["Uscite"]],
                 textposition="outside", cliponaxis=False,
-                hovertemplate="<b>Uscite</b><br>%{x}: € %{y:,.2f}<extra></extra>
-",
+                customdata=[format_euro_it(v) for v in chart_data["Uscite"]],
+                hovertemplate="<b>Uscite</b><br>Anno %{x}<br>%{customdata}<extra></extra>",
             ))
             fig_annual.add_trace(go.Scatter(
                 x=chart_data["Anno"], y=chart_data["Differenza"],
                 name="Differenza", mode="lines+markers+text",
                 line=dict(color="#4263EB", width=3, shape="spline", smoothing=0.7),
-                marker=dict(size=10, color="#4263EB", line=dict(color="white", width=2)),
-                text=[f"€ {format_numero_it(v)}" for v in chart_data["Differenza"]],
-                textposition="top center", textfont=dict(size=11, color="#4263EB"),
-                hovertemplate="<b>Differenza</b><br>%{x}: € %{y:,.2f}<extra></extra>
-",
+                marker=dict(size=9, color="#4263EB", line=dict(color="white", width=2)),
+                text=[format_euro_it(v) for v in chart_data["Differenza"]],
+                textposition="top center", textfont=dict(size=10, color="#4263EB"),
+                customdata=[format_euro_it(v) for v in chart_data["Differenza"]],
+                hovertemplate="<b>Differenza</b><br>Anno %{x}<br>%{customdata}<extra></extra>",
             ))
 
+            annual_values = pd.concat(
+                [chart_data["Entrate"], chart_data["Uscite"], chart_data["Differenza"]],
+                ignore_index=True,
+            ).dropna()
+            y_min = min(0.0, float(annual_values.min()))
+            y_max = max(0.0, float(annual_values.max()))
+            y_padding = max((y_max - y_min) * 0.14, 1.0)
+
             fig_annual.update_layout(
-                title=dict(text="Confronto annuale", x=0.02, xanchor="left", font=dict(size=22, color="#1F2937")),
+                title=dict(text="Andamento annuale — Entrate, Uscite e Differenza", x=0.02, xanchor="left", font=dict(size=18, color="#1F2937")),
                 barmode="group",
-                bargap=0.32,
-                bargroupgap=0.12,
+                bargap=0.28,
+                bargroupgap=0.08,
+                height=390,
+                autosize=True,
                 plot_bgcolor="rgba(0,0,0,0)",
                 paper_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Arial, sans-serif", size=13, color="#4B5563"),
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title_text=""),
-                margin=dict(l=20, r=20, t=70, b=20),
+                font=dict(family="Arial, sans-serif", size=12, color="#4B5563"),
+                legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, title_text="", font=dict(size=11)),
+                margin=dict(l=12, r=12, t=68, b=24),
                 hovermode="x unified",
-                separators=",.",
+                separators=".,",
             )
-            fig_annual.update_xaxes(title="", showgrid=False, tickfont=dict(size=13, color="#374151"), linecolor="#E5E7EB", ticks="outside")
-            fig_annual.update_yaxes(title="Importo (€)", showgrid=True, gridcolor="#EDF0F5", griddash="dot", zeroline=True, zerolinecolor="#CBD5E1", zerolinewidth=1.5, tickformat=",.2f")
+            fig_annual.update_xaxes(title="", showgrid=False, tickfont=dict(size=11, color="#374151"), linecolor="#E5E7EB", ticks="outside", automargin=True)
+            fig_annual.update_yaxes(
+                title="Importo (€)", showgrid=True, gridcolor="#EDF0F5", griddash="dot",
+                zeroline=True, zerolinecolor="#CBD5E1", zerolinewidth=1.5,
+                tickformat=",.2f", range=[y_min - y_padding, y_max + y_padding], automargin=True,
+            )
 
-            st.plotly_chart(fig_annual, use_container_width=True, config={"locale": "it", "displayModeBar": False})
+            st.plotly_chart(fig_annual, use_container_width=True, config={"locale": "it", "displayModeBar": False, "responsive": True})
 
             income_total = df_mov.loc[df_mov["Tipo"] == "Entrate", "Importo_Num"].sum()
             expense_total = df_mov.loc[df_mov["Tipo"] == "Uscite", "Importo_Num"].sum()
