@@ -35,7 +35,6 @@ def format_importo_csv(val: float) -> str:
 
 
 def format_numero_it(val) -> str:
-    """Formatta numeri con punto delle migliaia e virgola decimale."""
     if pd.isna(val):
         return ""
     return f"{float(val):,.2f}".translate(str.maketrans({",": ".", ".": ","}))
@@ -45,11 +44,10 @@ def format_euro_it(val) -> str:
     return f"€ {format_numero_it(val)}"
 
 
-def formatter_colonne_importo(df, colonne_escluse=()):
+def formatter_colonne_importo(df):
     return {
         col: format_numero_it
         for col in df.select_dtypes(include="number").columns
-        if col not in colonne_escluse
     }
 
 
@@ -60,7 +58,6 @@ def load_data():
     resp = requests.get(url, params={"token": token}, timeout=20)
     resp.raise_for_status()
     data = resp.json()
-
     if "error" in data:
         raise PermissionError(data["error"])
 
@@ -82,7 +79,6 @@ def load_data():
         df_mov["ID_Num"] = pd.Series(dtype=int)
         df_mov["Data_Str"] = pd.Series(dtype=str)
         df_mov["Periodo"] = pd.Series(dtype=str)
-
     return df_cat, df_mov
 
 
@@ -212,22 +208,26 @@ def build_riepilogo_blocchi(df_anno: pd.DataFrame) -> pd.DataFrame:
 
 
 def stile_tabella_blocchi(df):
-    mesi_col = [c for c in df.columns if c != "Voce"]
+    numeric_cols = [c for c in df.columns if c != "Voce"]
 
     def stile_riga(row):
-        if row["Voce"] == "Entrate (Tutte)":
-            bg = "#e4f4eb"
-            color = "#14532d"
-            weight = "600"
-        elif row["Voce"].startswith("Uscita - "):
-            bg = "#fff0ed" if row.name % 2 == 0 else "#fff7f5"
-            color = "#8a3026"
-            weight = "400"
+        voce = row["Voce"]
+        if voce == "Entrate (Tutte)":
+            stile = ["background-color: #dff3e6; color: #14532d; font-weight: 700; border-bottom: 1px solid #a7d7b7"] * len(row)
+        elif voce.startswith("Uscita - "):
+            stile = ["background-color: #fff1ee; color: #7f1d1d; border-bottom: 1px solid #f1b7ad"] * len(row)
         else:
-            bg = "#dcefe5"
-            color = "#14532d"
-            weight = "700"
-        return [f"background-color: {bg}; color: {color}; font-weight: {weight}; border-bottom: 1px solid #d5dde5"] * len(row)
+            stile = ["background-color: #eef2f7; color: #172b4d; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"] * len(row)
+
+        for i, col in enumerate(df.columns):
+            if voce == "Differenza (Entrate - Uscite)" and col != "Voce":
+                valore = row[col]
+                if pd.notna(valore):
+                    if float(valore) >= 0:
+                        stile[i] = "background-color: #dff3e6; color: #16803a; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
+                    else:
+                        stile[i] = "background-color: #fde2df; color: #c0392b; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
+        return stile
 
     return (
         df.style
@@ -235,13 +235,52 @@ def stile_tabella_blocchi(df):
         .format(formatter_colonne_importo(df))
         .set_table_styles([
             {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"),
-                                            ("font-weight", "700"), ("border", "1px solid #334766"),
-                                            ("text-align", "center"), ("padding", "9px 10px")]},
-            {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "8px 10px")]},
-            {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%")]},
+                                         ("font-weight", "700"), ("border", "1px solid #334766"),
+                                         ("text-align", "center"), ("padding", "10px 12px")]},
+            {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "9px 12px")]},
+            {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
         ])
-        .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "230px", "white-space": "nowrap"})
-        .set_properties(subset=mesi_col, **{"text-align": "right", "min-width": "105px", "font-variant-numeric": "tabular-nums"})
+        .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "260px", "white-space": "nowrap"})
+        .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"})
+    )
+
+
+def stile_tabella_riepilogo(df):
+    numeric_cols = list(df.select_dtypes(include="number").columns)
+
+    def stile_righe(row):
+        liv = row["Livello"]
+        if liv == "Saldo Netto":
+            stile = ["background-color: #24523c; color: #ffffff; font-weight: 800; border-top: 2px solid #173e2c; border-bottom: 2px solid #173e2c"] * len(row)
+        elif liv == "Subtotale Blocco":
+            stile = ["background-color: #dde7f3; color: #243a53; font-weight: 700; border-bottom: 1px solid #aebed0"] * len(row)
+        elif liv == "Subtotale Macro":
+            stile = ["background-color: #f1f4f8; color: #40526a; font-weight: 600; border-bottom: 1px solid #dde3ea"] * len(row)
+        else:
+            stile = ["background-color: #ffffff; color: #25364a; border-bottom: 1px solid #edf0f4"] * len(row)
+
+        for i, col in enumerate(df.columns):
+            if liv == "Saldo Netto" and col not in ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"]:
+                try:
+                    valore = float(row[col])
+                    stile[i] = "background-color: #dff3e6; color: #16803a; font-weight: 800" if valore >= 0 else "background-color: #fde2df; color: #c0392b; font-weight: 800"
+                except (TypeError, ValueError):
+                    pass
+        return stile
+
+    return (
+        df.style
+        .apply(stile_righe, axis=1)
+        .format(formatter_colonne_importo(df))
+        .set_table_styles([
+            {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"),
+                                         ("font-weight", "700"), ("border", "1px solid #334766"),
+                                         ("text-align", "center"), ("padding", "10px 12px")]},
+            {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "8px 12px")]},
+            {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
+        ])
+        .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "300px", "white-space": "nowrap"})
+        .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"})
     )
 
 
@@ -331,10 +370,9 @@ with tab_storico:
             df_st = df_st[df_st["Mese"] == mese_st]
         if cerca_txt.strip():
             q = cerca_txt.strip().lower()
-            mask_q = (df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q)
-                      | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q)
-                      | df_st["Note"].astype(str).str.lower().str.contains(q))
-            df_st = df_st[mask_q]
+            df_st = df_st[df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q)
+                          | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q)
+                          | df_st["Note"].astype(str).str.lower().str.contains(q)]
         colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         storico = df_st[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"})
         st.dataframe(storico.style.format({"Importo (€)": format_numero_it}), use_container_width=True, hide_index=True)
@@ -352,6 +390,7 @@ with tab_storico:
                 data_default = datetime.strptime(str(riga_sel["Data_Str"]), "%Y-%m-%d").date()
             except ValueError:
                 data_default = date.today()
+
             ec1, ec2, ec3 = st.columns(3)
             with ec1:
                 edit_data = st.date_input("Data", value=data_default, key=f"ed_data_{id_scelto}")
@@ -362,6 +401,7 @@ with tab_storico:
             with ec3:
                 edit_imp = st.number_input("Importo (€)", min_value=0.0, value=float(riga_sel["Importo_Num"]),
                                            step=1.0, format="%.2f", key=f"ed_imp_{id_scelto}")
+
             df_e1 = df_cat[df_cat["Tipo"] == edit_tipo]
             blocchi_ed = sorted(df_e1["Blocco"].dropna().unique().tolist())
             idx_blocco = blocchi_ed.index(riga_sel["Blocco"]) if riga_sel["Blocco"] in blocchi_ed else 0
@@ -374,8 +414,9 @@ with tab_storico:
             sub_ed = sorted(df_e3["Sottocategoria"].dropna().unique().tolist())
             idx_sub = sub_ed.index(riga_sel["Sottocategoria"]) if riga_sel["Sottocategoria"] in sub_ed else 0
             edit_sub = st.selectbox("Sottocategoria", sub_ed, index=idx_sub, key=f"ed_sub_{id_scelto}")
-            note_attuale = "" if pd.isna(riga_sel["Note"]) else str(riga_sel["Note"])
-            edit_note = st.text_input("Note", value=note_attuale, key=f"ed_note_{id_scelto}")
+            edit_note = st.text_input("Note", value="" if pd.isna(riga_sel["Note"]) else str(riga_sel["Note"]),
+                                     key=f"ed_note_{id_scelto}")
+
             b_upd, b_del = st.columns(2)
             with b_upd:
                 if st.button("💾 Salva modifiche", type="primary", use_container_width=True):
@@ -408,6 +449,7 @@ with tab_pivot:
             anno_sel = st.selectbox("Seleziona anno", anni_disp)
         with col_b:
             tipo_filtro = st.selectbox("Filtra per Tipo", ["Tutti", "Entrate", "Uscite"])
+
         df_anno_base = df_mov[df_mov["Anno"] == anno_sel].copy()
         if df_anno_base.empty:
             st.info("Nessun dato per l'anno selezionato.")
@@ -416,20 +458,7 @@ with tab_pivot:
             if pivot_display.empty:
                 st.info("Nessun dato per i filtri selezionati.")
             else:
-                num_cols = [c for c in pivot_display.select_dtypes(include="number").columns]
-                def evidenzia_righe(row):
-                    liv = row["Livello"]
-                    if liv == "Saldo Netto":
-                        css = "background-color: #24523c; color: #ffffff; font-weight: bold"
-                    elif liv == "Subtotale Blocco":
-                        css = "background-color: #2c4a6e; color: #ffffff; font-weight: bold"
-                    elif liv == "Subtotale Macro":
-                        css = "background-color: #3d4659; color: #ffffff; font-weight: 600"
-                    else:
-                        css = ""
-                    return [css] * len(row)
-                styled = pivot_display.style.apply(evidenzia_righe, axis=1).format(formatter_colonne_importo(pivot_display))
-                st.dataframe(styled, use_container_width=True, hide_index=True)
+                st.dataframe(stile_tabella_riepilogo(pivot_display), use_container_width=True, hide_index=True)
 
             entrate_annue = df_anno_base.loc[df_anno_base["Tipo"] == "Entrate", "Importo_Num"].sum()
             uscite_annue = df_anno_base.loc[df_anno_base["Tipo"] == "Uscite", "Importo_Num"].sum()
