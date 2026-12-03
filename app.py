@@ -6,7 +6,12 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="Budget Sergio", layout="wide")
-MESI_ITA = {1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile", 5: "Maggio", 6: "Giugno", 7: "Luglio", 8: "Agosto", 9: "Settembre", 10: "Ottobre", 11: "Novembre", 12: "Dicembre"}
+
+MESI_ITA = {
+    1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile",
+    5: "Maggio", 6: "Giugno", 7: "Luglio", 8: "Agosto",
+    9: "Settembre", 10: "Ottobre", 11: "Novembre", 12: "Dicembre"
+}
 
 
 def parse_importo(val):
@@ -39,28 +44,35 @@ def format_euro_it(val):
     return f"€ {format_numero_it(val)}"
 
 
-def formatter_colonne_importo(df):
-    return {col: format_numero_it for col in df.select_dtypes(include="number").columns}
-
-
 @st.cache_data(ttl=60)
 def load_data():
-    resp = requests.get(st.secrets["apps_script_url"], params={"token": st.secrets["apps_script_token"]}, timeout=20)
+    resp = requests.get(
+        st.secrets["apps_script_url"],
+        params={"token": st.secrets["apps_script_token"]},
+        timeout=20,
+    )
     resp.raise_for_status()
     data = resp.json()
     if "error" in data:
         raise PermissionError(data["error"])
-    df_cat, df_mov = pd.DataFrame(data.get("categorie", [])), pd.DataFrame(data.get("movimenti", []))
+
+    df_cat = pd.DataFrame(data.get("categorie", []))
+    df_mov = pd.DataFrame(data.get("movimenti", []))
+
     if not df_mov.empty:
         df_mov["Importo_Num"] = df_mov["Importo"].apply(parse_importo)
         df_mov["Anno"] = pd.to_numeric(df_mov["Anno"], errors="coerce").fillna(0).astype(int)
         df_mov["Mese_Num"] = pd.to_numeric(df_mov["Mese_Num"], errors="coerce").fillna(0).astype(int)
         df_mov["ID_Num"] = pd.to_numeric(df_mov["ID"], errors="coerce").fillna(0).astype(int)
         df_mov["Data_Str"] = df_mov["Data_Inserimento"].astype(str).str[:10]
-        df_mov["Periodo"] = df_mov.apply(lambda r: f"{r['Mese_Num']:02d}/{r['Anno']}" if r["Anno"] > 0 and r["Mese_Num"] > 0 else str(r["Data_Str"])[0:7], axis=1)
+        df_mov["Periodo"] = df_mov.apply(
+            lambda r: f"{r['Mese_Num']:02d}/{r['Anno']}" if r["Anno"] > 0 and r["Mese_Num"] > 0 else str(r["Data_Str"])[0:7],
+            axis=1,
+        )
     else:
         for col, dtype in [("Importo_Num", float), ("ID_Num", int), ("Data_Str", str), ("Periodo", str)]:
             df_mov[col] = pd.Series(dtype=dtype)
+
     return df_cat, df_mov
 
 
@@ -89,14 +101,44 @@ def append_movimento(df_mov, anno, mese, tipo, blocco, macro, sottocat, importo,
         prog = int(max_prog) + 1 if pd.notna(max_prog) else 1
     else:
         prog = 1
-    row = [next_id, data_rif.isoformat(), anno, mese, MESI_ITA[mese], blocco, macro, sottocat, note.strip(), format_importo_csv(importo), prog, tipo, macro, sottocat]
+    row = [
+        next_id,
+        data_rif.isoformat(),
+        anno,
+        mese,
+        MESI_ITA[mese],
+        blocco,
+        macro,
+        sottocat,
+        note.strip(),
+        format_importo_csv(importo),
+        prog,
+        tipo,
+        macro,
+        sottocat,
+    ]
     send_action({"action": "append", "row": row})
 
 
 def update_movimento(row_orig, data_ins, tipo, blocco, macro, sottocat, importo, note):
     mov_id = int(row_orig["ID_Num"])
     prog = int(pd.to_numeric(row_orig.get("Progressivo", 1), errors="coerce") or 1)
-    row = [mov_id, data_ins.isoformat(), data_ins.year, data_ins.month, MESI_ITA[data_ins.month], blocco, macro, sottocat, note.strip(), format_importo_csv(importo), prog, tipo, macro, sottocat]
+    row = [
+        mov_id,
+        data_ins.isoformat(),
+        data_ins.year,
+        data_ins.month,
+        MESI_ITA[data_ins.month],
+        blocco,
+        macro,
+        sottocat,
+        note.strip(),
+        format_importo_csv(importo),
+        prog,
+        tipo,
+        macro,
+        sottocat,
+    ]
     send_action({"action": "update", "id": mov_id, "row": row})
 
 
@@ -104,11 +146,97 @@ def delete_movimento(mov_id):
     send_action({"action": "delete", "id": int(mov_id)})
 
 
+def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) -> pd.DataFrame:
+    df_sub = df_anno_base.copy()
+    if tipo_filtro != "Tutti":
+        df_sub = df_sub[df_sub["Tipo"] == tipo_filtro]
+
+    if df_sub.empty:
+        return pd.DataFrame()
+
+    mesi_presenti = sorted(df_sub["Mese_Num"].dropna().unique().astype(int).tolist())
+    mesi_presenti = [m for m in mesi_presenti if 1 <= m <= 12]
+    nomi_mesi = [MESI_ITA[m] for m in mesi_presenti]
+
+    def agg_mese(gruppo_df: pd.DataFrame) -> dict:
+        per_mese = gruppo_df.groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+        riga = {MESI_ITA[m]: float(per_mese.get(m, 0.0)) for m in mesi_presenti}
+        tot_anno = sum(riga.values())
+        riga["Totale Anno"] = tot_anno
+        riga["Media Mensile"] = tot_anno / max(len(mesi_presenti), 1)
+        return riga
+
+    righe = []
+    for tipo_val, g_tipo in df_sub.groupby("Tipo", sort=True):
+        for blocco_val, g_blocco in g_tipo.groupby("Blocco", sort=True):
+            for macro_val, g_macro in g_blocco.groupby("Macro_Categoria", sort=True):
+                for sub_val, g_sub in g_macro.groupby("Sottocategoria", sort=True):
+                    base_vals = agg_mese(g_sub)
+                    righe.append({
+                        "Voce": f"    • {sub_val}",
+                        "Tipo": tipo_val,
+                        "Blocco": blocco_val,
+                        "Macro Categoria": macro_val,
+                        "Sottocategoria": sub_val,
+                        "Livello": "Dettaglio",
+                        **base_vals,
+                    })
+
+                macro_vals = agg_mese(g_macro)
+                righe.append({
+                    "Voce": f"  ▸ Totale {macro_val}",
+                    "Tipo": tipo_val,
+                    "Blocco": blocco_val,
+                    "Macro Categoria": macro_val,
+                    "Sottocategoria": "",
+                    "Livello": "Subtotale Macro",
+                    **macro_vals,
+                })
+
+            blocco_vals = agg_mese(g_blocco)
+            righe.append({
+                "Voce": f"■ Totale Blocco: {blocco_val}",
+                "Tipo": tipo_val,
+                "Blocco": blocco_val,
+                "Macro Categoria": "",
+                "Sottocategoria": "",
+                "Livello": "Subtotale Blocco",
+                **blocco_vals,
+            })
+
+    ent_mese = df_anno_base[df_anno_base["Tipo"] == "Entrate"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+    usc_mese = df_anno_base[df_anno_base["Tipo"] == "Uscite"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+    saldo_vals = {}
+    for m in mesi_presenti:
+        saldo_vals[MESI_ITA[m]] = float(ent_mese.get(m, 0.0)) - float(usc_mese.get(m, 0.0))
+    tot_saldo = sum(saldo_vals.values())
+    saldo_vals["Totale Anno"] = tot_saldo
+    saldo_vals["Media Mensile"] = tot_saldo / max(len(mesi_presenti), 1)
+
+    righe.append({
+        "Voce": "⚖️ SALDO NETTO MENSILE (Entrate - Uscite)",
+        "Tipo": "Riepilogo",
+        "Blocco": "",
+        "Macro Categoria": "",
+        "Sottocategoria": "",
+        "Livello": "Saldo Netto",
+        **saldo_vals,
+    })
+
+    colonne_finali = ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
+    df_out = pd.DataFrame(righe)
+    return df_out[colonne_finali]
+
+
 def build_confronto_annuale(df_mov, tipo_filtro="Tutti"):
     anni = sorted(df_mov["Anno"].dropna().astype(int).unique().tolist())
     df = df_mov[df_mov["Tipo"] == tipo_filtro].copy() if tipo_filtro != "Tutti" else df_mov.copy()
     entrate, uscite = df[df["Tipo"] == "Entrate"], df[df["Tipo"] == "Uscite"]
-    rows = [{"Voce": "Entrate (Tutte)", "Livello": "Entrate"}, {"Voce": "Uscite (Tutte)", "Livello": "Uscite"}, {"Voce": "Differenza (Entrate - Uscite)", "Livello": "Differenza"}]
+    rows = [
+        {"Voce": "Entrate (Tutte)", "Livello": "Entrate"},
+        {"Voce": "Uscite (Tutte)", "Livello": "Uscite"},
+        {"Voce": "Differenza (Entrate - Uscite)", "Livello": "Differenza"},
+    ]
     for anno in anni:
         e = float(entrate.loc[entrate["Anno"] == anno, "Importo_Num"].sum())
         u = float(uscite.loc[uscite["Anno"] == anno, "Importo_Num"].sum())
@@ -143,8 +271,259 @@ except Exception as e:
     st.exception(e)
     st.stop()
 
-tab_ins, tab_storico, tab_pivot, tab_annuale, tab_grafici = st.tabs(["➕ Inserimento", "📜 Storico / Modifica", "📋 Tabelle Mesi/Anni", "📆 Confronto annuale", "📈 Grafici"])
+tab_ins, tab_storico, tab_pivot, tab_annuale, tab_grafici = st.tabs([
+    "➕ Inserimento",
+    "📜 Storico / Modifica",
+    "📋 Tabelle Mesi/Anni",
+    "📆 Confronto annuale",
+    "📈 Grafici",
+])
 
+# --- TAB 1: INSERIMENTO SEMPLIFICATO ---
+with tab_ins:
+    st.subheader("Nuovo movimento")
+    oggi = date.today()
+    anni_opzioni = list(range(oggi.year - 2, oggi.year + 3))
+    idx_anno_oggi = anni_opzioni.index(oggi.year) if oggi.year in anni_opzioni else 0
+    mesi_opzioni = list(range(1, 13))
+    idx_mese_oggi = mesi_opzioni.index(oggi.month)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        anno_ins = st.selectbox("Anno", anni_opzioni, index=idx_anno_oggi)
+    with c2:
+        mese_ins = st.selectbox(
+            "Mese",
+            mesi_opzioni,
+            index=idx_mese_oggi,
+            format_func=lambda m: f"{m:02d} - {MESI_ITA[m]}",
+        )
+
+    df_cat_clean = df_cat.dropna(subset=["Sottocategoria"]).copy()
+    conteggio_sub = df_cat_clean["Sottocategoria"].value_counts()
+
+    opzioni_micro = {}
+    for _, r in df_cat_clean.sort_values("Sottocategoria").iterrows():
+        sub_nome = str(r["Sottocategoria"]).strip()
+        etichetta = f"{sub_nome} ({r['Macro_Categoria']})" if conteggio_sub[sub_nome] > 1 else sub_nome
+        opzioni_micro[etichetta] = {
+            "tipo": r["Tipo"],
+            "blocco": r["Blocco"],
+            "macro": r["Macro_Categoria"],
+            "sottocat": sub_nome,
+        }
+
+    c3, c4 = st.columns([2, 1])
+    with c3:
+        micro_scelta = st.selectbox("Categoria (Microcategoria)", list(opzioni_micro.keys()))
+    with c4:
+        importo_val = st.number_input("Importo (€)", min_value=0.0, step=1.0, format="%.2f")
+
+    dati_cat = opzioni_micro[micro_scelta]
+    st.caption(f"Gerarchia: **{dati_cat['tipo']}** › {dati_cat['blocco']} › {dati_cat['macro']}")
+
+    note_val = st.text_input("Note (opzionale)")
+
+    if st.button("Salva movimento su Google Sheets", type="primary", use_container_width=True):
+        if importo_val <= 0:
+            st.warning("Inserisci un importo maggiore di zero.")
+        else:
+            append_movimento(
+                df_mov,
+                anno_ins,
+                mese_ins,
+                dati_cat["tipo"],
+                dati_cat["blocco"],
+                dati_cat["macro"],
+                dati_cat["sottocat"],
+                importo_val,
+                note_val,
+            )
+            st.cache_data.clear()
+            st.success("Movimento salvato correttamente!")
+            st.rerun()
+
+    st.divider()
+    st.subheader("🕒 Ultimi movimenti inseriti")
+    if df_mov.empty:
+        st.info("Nessun movimento registrato al momento.")
+    else:
+        n_ultimi = st.selectbox("Numero di movimenti da mostrare", [5, 10, 20], index=0, key="ultimi_n")
+        df_ultimi = df_mov.sort_values("ID_Num", ascending=False).head(n_ultimi).copy()
+        col_ult = ["ID_Num", "Periodo", "Sottocategoria", "Importo_Num", "Note", "Tipo"]
+        st.dataframe(
+            df_ultimi[col_ult].rename(columns={
+                "ID_Num": "ID",
+                "Sottocategoria": "Categoria",
+                "Importo_Num": "Importo (€)",
+            }),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+# --- TAB 2: STORICO / MODIFICA / ELIMINA ---
+with tab_storico:
+    st.subheader("Storico movimenti")
+    if df_mov.empty:
+        st.info("Nessun movimento presente.")
+    else:
+        f1, f2, f3 = st.columns(3)
+        with f1:
+            anni_st = ["Tutti"] + sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+            anno_st = st.selectbox("Anno", anni_st, key="st_anno")
+        with f2:
+            mesi_st = ["Tutti"] + [MESI_ITA[m] for m in range(1, 13)]
+            mese_st = st.selectbox("Mese", mesi_st, key="st_mese")
+        with f3:
+            cerca_txt = st.text_input("Cerca (categoria o note)", key="st_cerca")
+
+        df_st = df_mov.sort_values("ID_Num", ascending=False).copy()
+        if anno_st != "Tutti":
+            df_st = df_st[df_st["Anno"] == anno_st]
+        if mese_st != "Tutti":
+            df_st = df_st[df_st["Mese"] == mese_st]
+        if cerca_txt.strip():
+            q = cerca_txt.strip().lower()
+            mask_q = (
+                df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q)
+                | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q)
+                | df_st["Note"].astype(str).str.lower().str.contains(q)
+            )
+            df_st = df_st[mask_q]
+
+        colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
+        st.dataframe(
+            df_st[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.divider()
+        st.subheader("✏️ Modifica o 🗑️ Elimina un movimento")
+
+        if df_st.empty:
+            st.info("Nessun movimento corrisponde ai filtri sopra.")
+        else:
+            opzioni_mov = {
+                int(r["ID_Num"]): f"ID {int(r['ID_Num'])} | {r['Periodo']} | {r['Macro_Categoria']} - {r['Sottocategoria']} | € {r['Importo_Num']:.2f}"
+                for _, r in df_st.head(100).iterrows()
+            }
+            id_scelto = st.selectbox(
+                "Seleziona movimento (mostrati i primi 100 filtrati)",
+                options=list(opzioni_mov.keys()),
+                format_func=lambda x: opzioni_mov[x],
+            )
+            riga_sel = df_mov[df_mov["ID_Num"] == id_scelto].iloc[0]
+
+            try:
+                data_default = datetime.strptime(str(riga_sel["Data_Str"]), "%Y-%m-%d").date()
+            except ValueError:
+                data_default = date.today()
+
+            ec1, ec2, ec3 = st.columns(3)
+            with ec1:
+                edit_data = st.date_input("Data", value=data_default, key=f"ed_data_{id_scelto}")
+            with ec2:
+                tipi_ed = sorted(df_cat["Tipo"].dropna().unique().tolist())
+                idx_tipo = tipi_ed.index(riga_sel["Tipo"]) if riga_sel["Tipo"] in tipi_ed else 0
+                edit_tipo = st.selectbox("Tipo", tipi_ed, index=idx_tipo, key=f"ed_tipo_{id_scelto}")
+            with ec3:
+                edit_imp = st.number_input(
+                    "Importo (€)",
+                    min_value=0.0,
+                    value=float(riga_sel["Importo_Num"]),
+                    step=1.0,
+                    format="%.2f",
+                    key=f"ed_imp_{id_scelto}",
+                )
+
+            df_e1 = df_cat[df_cat["Tipo"] == edit_tipo]
+            blocchi_ed = sorted(df_e1["Blocco"].dropna().unique().tolist())
+            idx_blocco = blocchi_ed.index(riga_sel["Blocco"]) if riga_sel["Blocco"] in blocchi_ed else 0
+            edit_blocco = st.selectbox("Blocco", blocchi_ed, index=idx_blocco, key=f"ed_blocco_{id_scelto}")
+
+            df_e2 = df_e1[df_e1["Blocco"] == edit_blocco]
+            macro_ed = sorted(df_e2["Macro_Categoria"].dropna().unique().tolist())
+            idx_macro = macro_ed.index(riga_sel["Macro_Categoria"]) if riga_sel["Macro_Categoria"] in macro_ed else 0
+            edit_macro = st.selectbox("Macro Categoria", macro_ed, index=idx_macro, key=f"ed_macro_{id_scelto}")
+
+            df_e3 = df_e2[df_e2["Macro_Categoria"] == edit_macro]
+            sub_ed = sorted(df_e3["Sottocategoria"].dropna().unique().tolist())
+            idx_sub = sub_ed.index(riga_sel["Sottocategoria"]) if riga_sel["Sottocategoria"] in sub_ed else 0
+            edit_sub = st.selectbox("Sottocategoria", sub_ed, index=idx_sub, key=f"ed_sub_{id_scelto}")
+
+            note_attuale = "" if pd.isna(riga_sel["Note"]) else str(riga_sel["Note"])
+            edit_note = st.text_input("Note", value=note_attuale, key=f"ed_note_{id_scelto}")
+
+            b_upd, b_del = st.columns(2)
+            with b_upd:
+                if st.button("💾 Salva modifiche", type="primary", use_container_width=True):
+                    if edit_imp <= 0:
+                        st.warning("L'importo deve essere maggiore di zero.")
+                    else:
+                        update_movimento(riga_sel, edit_data, edit_tipo, edit_blocco, edit_macro, edit_sub, edit_imp, edit_note)
+                        st.cache_data.clear()
+                        st.success(f"Movimento ID {id_scelto} aggiornato!")
+                        st.rerun()
+            with b_del:
+                conferma_del = st.checkbox("Conferma eliminazione definitiva", key=f"chk_del_{id_scelto}")
+                if st.button("🗑️ Elimina movimento", disabled=not conferma_del, use_container_width=True):
+                    try:
+                        delete_movimento(id_scelto)
+                        st.cache_data.clear()
+                        st.success(f"Movimento ID {id_scelto} eliminato!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Errore durante l'eliminazione: {e}")
+
+# --- TAB 3: TABELLE RIASSUNTIVE ---
+with tab_pivot:
+    st.subheader("Tabella riassuntiva mensile per anno")
+    if df_mov.empty:
+        st.info("Nessun movimento presente.")
+    else:
+        anni_disp = sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+        col_a, col_b = st.columns(2)
+        with col_a:
+            anno_sel = st.selectbox("Seleziona anno", anni_disp)
+        with col_b:
+            tipo_filtro = st.selectbox("Filtra per Tipo", ["Tutti", "Entrate", "Uscite"])
+
+        df_anno_base = df_mov[df_mov["Anno"] == anno_sel].copy()
+        if df_anno_base.empty:
+            st.info("Nessun dato per l'anno selezionato.")
+        else:
+            pivot_display = build_riepilogo_con_subtotali(df_anno_base, tipo_filtro)
+            if pivot_display.empty:
+                st.info("Nessun dato per i filtri selezionati.")
+            else:
+                num_cols = [c for c in pivot_display.columns if c not in ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"]]
+
+                def evidenzia_righe(row):
+                    liv = row["Livello"]
+                    if liv == "Saldo Netto":
+                        return ["background-color: #24523c; color: #ffffff; font-weight: bold"] * len(row)
+                    if liv == "Subtotale Blocco":
+                        return ["background-color: #2c4a6e; color: #ffffff; font-weight: bold"] * len(row)
+                    if liv == "Subtotale Macro":
+                        return ["background-color: #3d4659; color: #ffffff; font-weight: 600"] * len(row)
+                    return [""] * len(row)
+
+                styled = (
+                    pivot_display.style
+                    .apply(evidenzia_righe, axis=1)
+                    .format({col: "{:.2f}" for col in num_cols})
+                )
+                st.dataframe(styled, use_container_width=True, hide_index=True)
+
+            ent_anno = df_anno_base[df_anno_base["Tipo"] == "Entrate"]["Importo_Num"].sum()
+            usc_anno = df_anno_base[df_anno_base["Tipo"] == "Uscite"]["Importo_Num"].sum()
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Totale Entrate", format_euro_it(ent_anno))
+            m2.metric("Totale Uscite", format_euro_it(usc_anno))
+            m3.metric("Saldo Netto", format_euro_it(ent_anno - usc_anno))
+
+# --- TAB 4: CONFRONTO ANNUALE ---
 with tab_annuale:
     st.subheader("Confronto tra gli anni")
     if df_mov.empty:
@@ -158,76 +537,108 @@ with tab_annuale:
             st.dataframe(comparison, use_container_width=True, hide_index=True)
 
             year_cols = [c for c in comparison.columns if c not in ("Voce", "Livello", "Totale")]
-            chart_data = comparison[comparison["Livello"].isin(["Entrate", "Uscite", "Differenza"])].set_index("Voce")[year_cols].T
+            chart_data = (
+                comparison[comparison["Livello"].isin(["Entrate", "Uscite", "Differenza"])]
+                .set_index("Voce")[year_cols]
+                .T
+            )
             chart_data.index.name = "Anno"
-            chart_data = chart_data.rename(columns={"Entrate (Tutte)": "Entrate", "Uscite (Tutte)": "Uscite", "Differenza (Entrate - Uscite)": "Differenza"}).reset_index()
+            chart_data = chart_data.rename(columns={
+                "Entrate (Tutte)": "Entrate",
+                "Uscite (Tutte)": "Uscite",
+                "Differenza (Entrate - Uscite)": "Differenza",
+            }).reset_index()
             chart_data["Anno"] = chart_data["Anno"].astype(str)
 
             fig_annual = go.Figure()
             fig_annual.add_trace(go.Bar(
                 x=chart_data["Anno"], y=chart_data["Entrate"],
-                name="Entrate", marker_color="#2E8B57", marker_line_width=0,
+                name="Entrate", marker_color="#2F9E44", marker_line_width=0,
                 opacity=0.92,
-                text=[format_euro_it(v) for v in chart_data["Entrate"]],
+                text=[f"€ {format_numero_it(v)}" for v in chart_data["Entrate"]],
                 textposition="outside", cliponaxis=False,
-                customdata=[format_euro_it(v) for v in chart_data["Entrate"]],
-                hovertemplate="<b>Entrate</b><br>Anno %{x}<br>%{customdata}<extra></extra>",
+                hovertemplate="<b>Entrate</b><br>%{x}: € %{y:,.2f}<extra></extra>\n",
             ))
             fig_annual.add_trace(go.Bar(
                 x=chart_data["Anno"], y=chart_data["Uscite"],
-                name="Uscite", marker_color="#B7791F", marker_line_width=0,
+                name="Uscite", marker_color="#E8590C", marker_line_width=0,
                 opacity=0.92,
-                text=[format_euro_it(v) for v in chart_data["Uscite"]],
+                text=[f"€ {format_numero_it(v)}" for v in chart_data["Uscite"]],
                 textposition="outside", cliponaxis=False,
-                customdata=[format_euro_it(v) for v in chart_data["Uscite"]],
-                hovertemplate="<b>Uscite</b><br>Anno %{x}<br>%{customdata}<extra></extra>",
+                hovertemplate="<b>Uscite</b><br>%{x}: € %{y:,.2f}<extra></extra>\n",
             ))
             fig_annual.add_trace(go.Scatter(
                 x=chart_data["Anno"], y=chart_data["Differenza"],
                 name="Differenza", mode="lines+markers+text",
                 line=dict(color="#4263EB", width=3, shape="spline", smoothing=0.7),
-                marker=dict(size=9, color="#4263EB", line=dict(color="white", width=2)),
-                text=[format_euro_it(v) for v in chart_data["Differenza"]],
-                textposition="top center", textfont=dict(size=10, color="#4263EB"),
-                customdata=[format_euro_it(v) for v in chart_data["Differenza"]],
-                hovertemplate="<b>Differenza</b><br>Anno %{x}<br>%{customdata}<extra></extra>",
+                marker=dict(size=10, color="#4263EB", line=dict(color="white", width=2)),
+                text=[f"€ {format_numero_it(v)}" for v in chart_data["Differenza"]],
+                textposition="top center", textfont=dict(size=11, color="#4263EB"),
+                hovertemplate="<b>Differenza</b><br>%{x}: € %{y:,.2f}<extra></extra>\n",
             ))
 
-            annual_values = pd.concat(
-                [chart_data["Entrate"], chart_data["Uscite"], chart_data["Differenza"]],
-                ignore_index=True,
-            ).dropna()
-            y_min = min(0.0, float(annual_values.min()))
-            y_max = max(0.0, float(annual_values.max()))
-            y_padding = max((y_max - y_min) * 0.14, 1.0)
-
             fig_annual.update_layout(
-                title=dict(text="Andamento annuale — Entrate, Uscite e Differenza", x=0.02, xanchor="left", font=dict(size=18, color="#1F2937")),
+                title=dict(text="Confronto annuale", x=0.02, xanchor="left", font=dict(size=22, color="#1F2937")),
                 barmode="group",
-                bargap=0.28,
-                bargroupgap=0.08,
-                height=390,
-                autosize=True,
+                bargap=0.32,
+                bargroupgap=0.12,
                 plot_bgcolor="rgba(0,0,0,0)",
                 paper_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Arial, sans-serif", size=12, color="#4B5563"),
-                legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, title_text="", font=dict(size=11)),
-                margin=dict(l=12, r=12, t=68, b=24),
+                font=dict(family="Arial, sans-serif", size=13, color="#4B5563"),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title_text=""),
+                margin=dict(l=20, r=20, t=70, b=20),
                 hovermode="x unified",
-                separators=".,",
+                separators=",.",
             )
-            fig_annual.update_xaxes(title="", showgrid=False, tickfont=dict(size=11, color="#374151"), linecolor="#E5E7EB", ticks="outside", automargin=True)
-            fig_annual.update_yaxes(
-                title="Importo (€)", showgrid=True, gridcolor="#EDF0F5", griddash="dot",
-                zeroline=True, zerolinecolor="#CBD5E1", zerolinewidth=1.5,
-                tickformat=",.2f", range=[y_min - y_padding, y_max + y_padding], automargin=True,
-            )
+            fig_annual.update_xaxes(title="", showgrid=False, tickfont=dict(size=13, color="#374151"), linecolor="#E5E7EB", ticks="outside")
+            fig_annual.update_yaxes(title="Importo (€)", showgrid=True, gridcolor="#EDF0F5", griddash="dot", zeroline=True, zerolinecolor="#CBD5E1", zerolinewidth=1.5, tickformat=",.2f")
 
-            st.plotly_chart(fig_annual, use_container_width=True, config={"locale": "it", "displayModeBar": False, "responsive": True})
+            st.plotly_chart(fig_annual, use_container_width=True, config={"locale": "it", "displayModeBar": False})
 
             income_total = df_mov.loc[df_mov["Tipo"] == "Entrate", "Importo_Num"].sum()
             expense_total = df_mov.loc[df_mov["Tipo"] == "Uscite", "Importo_Num"].sum()
             m1, m2, m3 = st.columns(3)
             m1.metric("Entrate complessive", format_euro_it(income_total))
             m2.metric("Uscite complessive", format_euro_it(expense_total))
-            m3.metric("Differenza complessiva", format_euro_it(income_total-expense_total))
+            m3.metric("Differenza complessiva", format_euro_it(income_total - expense_total))
+
+# --- TAB 5: GRAFICI ---
+with tab_grafici:
+    st.subheader("Analisi grafica")
+    if df_mov.empty:
+        st.info("Nessun dato disponibile per i grafici.")
+    else:
+        anni_g = sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+        anno_g_sel = st.selectbox("Anno di riferimento", anni_g, key="anno_grafici")
+        df_g = df_mov[df_mov["Anno"] == anno_g_sel].copy()
+        df_g["Mese_Ord"] = df_g["Mese_Num"].map(MESI_ITA)
+
+        mensile = (
+            df_g.groupby(["Mese_Num", "Mese_Ord", "Tipo"], as_index=False)["Importo_Num"]
+            .sum()
+            .sort_values("Mese_Num")
+        )
+        fig_bar = px.bar(
+            mensile,
+            x="Mese_Ord",
+            y="Importo_Num",
+            color="Tipo",
+            barmode="group",
+            title=f"Entrate vs Uscite per mese ({anno_g_sel})",
+            labels={"Mese_Ord": "Mese", "Importo_Num": "Importo (€)"},
+        )
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+        usc_macro = (
+            df_g[df_g["Tipo"] == "Uscite"]
+            .groupby(["Blocco", "Macro_Categoria"], as_index=False)["Importo_Num"]
+            .sum()
+        )
+        if not usc_macro.empty:
+            fig_pie = px.pie(
+                usc_macro,
+                values="Importo_Num",
+                names="Macro_Categoria",
+                title=f"Ripartizione Uscite per Macro Categoria ({anno_g_sel})",
+            )
+            st.plotly_chart(fig_pie, use_container_width=True)
