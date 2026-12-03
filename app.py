@@ -661,4 +661,31 @@ with tab_grafici:
         df_g["Mese_Ord"] = df_g["Mese_Num"].map(MESI_ITA)
 
         mensile = (
-            df_g.groupby(["M
+            df_g.groupby(["Mese_Num", "Mese_Ord", "Tipo"], as_index=False)["Importo_Num"]
+            .sum()
+            .sort_values("Mese_Num")
+        )
+        fig_bar = px.bar(
+            mensile,
+            x="Mese_Ord",
+            y="Importo_Num",
+            color="Tipo",
+            barmode="group",
+            title=f"Entrate vs Uscite per mese ({anno_g_sel})",
+            labels={"Mese_Ord": "Mese", "Importo_Num": "Importo (€)"},
+        )
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+        usc_macro = (
+            df_g[df_g["Tipo"] == "Uscite"]
+            .groupby(["Blocco", "Macro_Categoria"], as_index=False)["Importo_Num"]
+            .sum()
+        )
+        if not usc_macro.empty:
+            fig_pie = px.pie(
+                usc_macro,
+                values="Importo_Num",
+                names="Macro_Categoria",
+                title=f"Ripartizione Uscite per Macro Categoria ({anno_g_sel})",
+            )
+            st.plotly_chart(fig_pie, use_container_width=True)
