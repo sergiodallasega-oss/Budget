@@ -256,6 +256,19 @@ def build_riepilogo_blocchi(df_anno: pd.DataFrame) -> pd.DataFrame:
         riga["Media Mensile"] = riga["Totale Anno"] / max(len(mesi_presenti), 1)
         righe.append(riga)
 
+    riga_differenza = {"Voce": "Differenza (Entrate - Uscite)"}
+    for mese_num in mesi_presenti:
+        entrate_mese = entrate.loc[entrate["Mese_Num"] == mese_num, "Importo_Num"].sum()
+        uscite_mese = df_anno.loc[
+            (df_anno["Tipo"] == "Uscite") & (df_anno["Mese_Num"] == mese_num),
+            "Importo_Num"
+        ].sum()
+        riga_differenza[MESI_ITA[mese_num]] = float(entrate_mese - uscite_mese)
+
+    riga_differenza["Totale Anno"] = sum(riga_differenza[nome] for nome in nomi_mesi)
+    riga_differenza["Media Mensile"] = riga_differenza["Totale Anno"] / max(len(mesi_presenti), 1)
+    righe.append(riga_differenza)
+
     return pd.DataFrame(righe)
 
 
@@ -531,8 +544,16 @@ with tab_pivot:
                 st.info("Nessun dato disponibile per i blocchi.")
             else:
                 num_cols_blocchi = [c for c in pivot_blocchi.columns if c not in ["Voce"]]
-                styled_blocchi = pivot_blocchi.style.format(
-                    {col: "{:.2f}" for col in num_cols_blocchi}
+
+                def evidenzia_differenza(row):
+                    if row["Voce"] == "Differenza (Entrate - Uscite)":
+                        return ["background-color: #24523c; color: #ffffff; font-weight: bold"] * len(row)
+                    return [""] * len(row)
+
+                styled_blocchi = (
+                    pivot_blocchi.style
+                    .apply(evidenzia_differenza, axis=1)
+                    .format({col: "{:.2f}" for col in num_cols_blocchi})
                 )
                 st.dataframe(styled_blocchi, use_container_width=True, hide_index=True)
 
