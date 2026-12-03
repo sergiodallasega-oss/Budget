@@ -55,7 +55,7 @@ def load_data():
         df_mov["ID_Num"] = pd.to_numeric(df_mov["ID"], errors="coerce").fillna(0).astype(int)
         df_mov["Data_Str"] = df_mov["Data_Inserimento"].astype(str).str.slice(0, 10)
         df_mov["Periodo"] = df_mov.apply(
-            lambda r: f"{int(r['Mese_Num']):02d}/{int(r['Anno'])}" if int(r["Anno"]) > 0 and int(r["Mese_Num"]) > 0 else str(r["Data_Str"])[:7],
+            lambda r: f"{int(r['Mese_Num']):02d}/{int(r['Anno'])}" if int(r["Anno"]) > 0 and int(r["Mese_Num"]) > 0 else str(r["Data_Str"])[0:7],
             axis=1,
         )
     else:
@@ -226,6 +226,29 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
     colonne_finali = ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
     df_out = pd.DataFrame(righe)
     return df_out[colonne_finali]
+
+
+def build_riepilogo_blocchi(df_anno: pd.DataFrame) -> pd.DataFrame:
+    mesi_presenti = sorted(df_anno["Mese_Num"].dropna().unique().astype(int).tolist())
+    mesi_presenti = [m for m in mesi_presenti if 1 <= m <= 12]
+    nomi_mesi = [MESI_ITA[m] for m in mesi_presenti]
+
+    righe = []
+    for blocco in sorted(df_anno["Blocco"].dropna().unique().tolist()):
+        df_blocco = df_anno[df_anno["Blocco"] == blocco]
+        riga = {"Blocco": blocco}
+
+        for mese_num in mesi_presenti:
+            df_mese = df_blocco[df_blocco["Mese_Num"] == mese_num]
+            entrate = df_mese.loc[df_mese["Tipo"] == "Entrate", "Importo_Num"].sum()
+            uscite = df_mese.loc[df_mese["Tipo"] == "Uscite", "Importo_Num"].sum()
+            riga[MESI_ITA[mese_num]] = float(entrate - uscite)
+
+        riga["Totale Anno"] = sum(riga[nome] for nome in nomi_mesi)
+        riga["Media Mensile"] = riga["Totale Anno"] / max(len(mesi_presenti), 1)
+        righe.append(riga)
+
+    return pd.DataFrame(righe)
 
 
 st.title("📊 Budget Sergio — Web App")
@@ -494,6 +517,21 @@ with tab_pivot:
             m1.metric("Totale Entrate", f"€ {ent_anno:,.2f}")
             m2.metric("Totale Uscite", f"€ {usc_anno:,.2f}")
             m3.metric("Saldo Netto", f"€ {ent_anno - usc_anno:,.2f}")
+
+            st.divider()
+            st.subheader("Riepilogo per blocco")
+            pivot_blocchi = build_riepilogo_blocchi(df_anno_base)
+            if pivot_blocchi.empty:
+                st.info("Nessun dato disponibile per i blocchi.")
+            else:
+                num_cols_blocchi = [
+                    c for c in pivot_blocchi.columns
+                    if c not in ["Blocco"]
+                ]
+                styled_blocchi = pivot_blocchi.style.format(
+                    {col: "{:.2f}" for col in num_cols_blocchi}
+                )
+                st.dataframe(styled_blocchi, use_container_width=True, hide_index=True)
 
 # --- TAB 4: GRAFICI ---
 with tab_grafici:
