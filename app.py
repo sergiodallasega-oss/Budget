@@ -45,10 +45,7 @@ def format_euro_it(val) -> str:
 
 
 def formatter_colonne_importo(df):
-    return {
-        col: format_numero_it
-        for col in df.select_dtypes(include="number").columns
-    }
+    return {col: format_numero_it for col in df.select_dtypes(include="number").columns}
 
 
 @st.cache_data(ttl=60)
@@ -215,6 +212,92 @@ def build_riepilogo_blocchi(df_anno: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(righe)
 
 
+def build_confronto_annuale(df_mov, tipo_filtro="Tutti"):
+    anni = sorted(df_mov["Anno"].dropna().astype(int).unique().tolist())
+    df = df_mov[df_mov["Tipo"] == tipo_filtro].copy() if tipo_filtro != "Tutti" else df_mov.copy()
+    righe = []
+
+    entrate = df[df["Tipo"] == "Entrate"]
+    uscite = df[df["Tipo"] == "Uscite"]
+
+    riga_entrate = {"Voce": "Entrate (Tutte)", "Livello": "Entrate"}
+    riga_uscite = {"Voce": "Uscite (Tutte)", "Livello": "Uscite"}
+    riga_diff = {"Voce": "Differenza (Entrate - Uscite)", "Livello": "Differenza"}
+
+    for anno in anni:
+        totale_e = float(entrate.loc[entrate["Anno"] == anno, "Importo_Num"].sum())
+        totale_u = float(uscite.loc[uscite["Anno"] == anno, "Importo_Num"].sum())
+        riga_entrate[str(anno)] = totale_e
+        riga_uscite[str(anno)] = totale_u
+        riga_diff[str(anno)] = totale_e - totale_u
+
+    riga_entrate["Totale"] = sum(riga_entrate[str(a)] for a in anni)
+    riga_uscite["Totale"] = sum(riga_uscite[str(a)] for a in anni)
+    riga_diff["Totale"] = sum(riga_diff[str(a)] for a in anni)
+    righe.extend([riga_entrate, riga_uscite, riga_diff])
+
+    tipi_da_mostrare = [tipo_filtro] if tipo_filtro in ("Entrate", "Uscite") else ["Entrate", "Uscite"]
+    for tipo in tipi_da_mostrare:
+        df_tipo = df[df["Tipo"] == tipo]
+        for blocco in sorted(df_tipo["Blocco"].dropna().unique().tolist(), key=str):
+            riga_blocco = {"Voce": f"{tipo} - Blocco: {blocco}", "Livello": "Blocco"}
+            riga_macro = None
+            for anno in anni:
+                riga_blocco[str(anno)] = float(df_tipo.loc[(df_tipo["Anno"] == anno) & (df_tipo["Blocco"] == blocco), "Importo_Num"].sum())
+            riga_blocco["Totale"] = sum(riga_blocco[str(a)] for a in anni)
+            righe.append(riga_blocco)
+
+            for macro in sorted(df_tipo.loc[df_tipo["Blocco"] == blocco, "Macro_Categoria"].dropna().unique().tolist(), key=str):
+                riga_macro = {"Voce": f"  • {macro}", "Livello": "Macro"}
+                df_macro = df_tipo[(df_tipo["Blocco"] == blocco) & (df_tipo["Macro_Categoria"] == macro)]
+                for anno in anni:
+                    riga_macro[str(anno)] = float(df_macro.loc[df_macro["Anno"] == anno, "Importo_Num"].sum())
+                riga_macro["Totale"] = sum(riga_macro[str(a)] for a in anni)
+                righe.append(riga_macro)
+
+    return pd.DataFrame(righe)
+
+
+def stile_confronto_annuale(df):
+    colonne_anno = [c for c in df.columns if c not in ["Voce", "Livello", "Totale"]]
+    numeric_cols = colonne_anno + ["Totale"]
+
+    def stile_riga(row):
+        liv = row["Livello"]
+        if liv == "Entrate":
+            stile = ["background-color: #dff3e6; color: #14532d; font-weight: 800; border-bottom: 1px solid #a7d7b7"] * len(row)
+        elif liv == "Uscite":
+            stile = ["background-color: #fde2df; color: #8a3026; font-weight: 800; border-bottom: 1px solid #e8aaa2"] * len(row)
+        elif liv == "Differenza":
+            stile = ["background-color: #eef2f7; color: #172b4d; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"] * len(row)
+        elif liv == "Blocco":
+            stile = ["background-color: #dde7f3; color: #243a53; font-weight: 700; border-bottom: 1px solid #aebed0"] * len(row)
+        else:
+            stile = ["background-color: #ffffff; color: #25364a; border-bottom: 1px solid #edf0f4"] * len(row)
+
+        for i, col in enumerate(df.columns):
+            if liv == "Differenza" and col not in ["Voce", "Livello"]:
+                valore = row[col]
+                if pd.notna(valore):
+                    stile[i] = "background-color: #dff3e6; color: #16803a; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d" if float(valore) >= 0 else "background-color: #fde2df; color: #c0392b; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
+        return stile
+
+    return (
+        df.drop(columns="Livello").style
+        .apply(stile_riga, axis=1)
+        .format(formatter_colonne_importo(df.drop(columns="Livello")))
+        .set_table_styles([
+            {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"),
+                                         ("font-weight", "700"), ("border", "1px solid #334766"),
+                                         ("text-align", "center"), ("padding", "10px 12px")]},
+            {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "8px 12px")]},
+            {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
+        ])
+        .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "300px", "white-space": "nowrap"})
+        .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"})
+    )
+
+
 def stile_tabella_blocchi(df):
     numeric_cols = [c for c in df.columns if c != "Voce"]
 
@@ -233,26 +316,16 @@ def stile_tabella_blocchi(df):
             if voce == "Differenza (Entrate - Uscite)" and col != "Voce":
                 valore = row[col]
                 if pd.notna(valore):
-                    if float(valore) >= 0:
-                        stile[i] = "background-color: #dff3e6; color: #16803a; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
-                    else:
-                        stile[i] = "background-color: #fde2df; color: #c0392b; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
+                    stile[i] = "background-color: #dff3e6; color: #16803a; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d" if float(valore) >= 0 else "background-color: #fde2df; color: #c0392b; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
         return stile
 
-    return (
-        df.style
-        .apply(stile_riga, axis=1)
-        .format(formatter_colonne_importo(df))
-        .set_table_styles([
-            {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"),
-                                         ("font-weight", "700"), ("border", "1px solid #334766"),
-                                         ("text-align", "center"), ("padding", "10px 12px")]},
-            {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "9px 12px")]},
-            {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
-        ])
-        .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "260px", "white-space": "nowrap"})
-        .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"})
-    )
+    return (df.style.apply(stile_riga, axis=1).format(formatter_colonne_importo(df)).set_table_styles([
+        {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"), ("font-weight", "700"),
+                                     ("border", "1px solid #334766"), ("text-align", "center"), ("padding", "10px 12px")]},
+        {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "9px 12px")]},
+        {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
+    ]).set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "260px", "white-space": "nowrap"})
+       .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"}))
 
 
 def stile_tabella_riepilogo(df):
@@ -278,20 +351,13 @@ def stile_tabella_riepilogo(df):
                     pass
         return stile
 
-    return (
-        df.style
-        .apply(stile_righe, axis=1)
-        .format(formatter_colonne_importo(df))
-        .set_table_styles([
-            {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"),
-                                         ("font-weight", "700"), ("border", "1px solid #334766"),
-                                         ("text-align", "center"), ("padding", "10px 12px")]},
-            {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "8px 12px")]},
-            {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
-        ])
-        .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "300px", "white-space": "nowrap"})
-        .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"})
-    )
+    return (df.style.apply(stile_righe, axis=1).format(formatter_colonne_importo(df)).set_table_styles([
+        {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"), ("font-weight", "700"),
+                                     ("border", "1px solid #334766"), ("text-align", "center"), ("padding", "10px 12px")]},
+        {"selector": "td", "props": [("border", "1px solid #d5dde5"), ("padding", "8px 12px")]},
+        {"selector": "table", "props": [("border-collapse", "collapse"), ("width", "100%"), ("font-size", "14px")]},
+    ]).set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "300px", "white-space": "nowrap"})
+       .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"}))
 
 
 st.title("📊 Budget Sergio — Web App")
@@ -302,8 +368,8 @@ except Exception as e:
     st.exception(e)
     st.stop()
 
-tab_ins, tab_storico, tab_pivot, tab_grafici = st.tabs([
-    "➕ Inserimento", "📜 Storico / Modifica", "📋 Tabelle Mesi/Anni", "📈 Grafici",
+tab_ins, tab_storico, tab_pivot, tab_annuale, tab_grafici = st.tabs([
+    "➕ Inserimento", "📜 Storico / Modifica", "📋 Tabelle Mesi/Anni", "📆 Confronto annuale", "📈 Grafici",
 ])
 
 with tab_ins:
@@ -484,6 +550,25 @@ with tab_pivot:
                 st.info("Nessun dato disponibile per i blocchi.")
             else:
                 st.dataframe(stile_tabella_blocchi(pivot_blocchi), use_container_width=True, hide_index=True)
+
+with tab_annuale:
+    st.subheader("Confronto tra gli anni")
+    if df_mov.empty:
+        st.info("Nessun movimento presente.")
+    else:
+        tipo_annuale = st.selectbox("Filtra per Tipo", ["Tutti", "Entrate", "Uscite"], key="tipo_annuale")
+        confronta = build_confronto_annuale(df_mov, tipo_annuale)
+        if confronta.empty:
+            st.info("Nessun dato disponibile per il confronto annuale.")
+        else:
+            st.dataframe(stile_confronto_annuale(confronta), use_container_width=True, hide_index=True)
+
+            entrate_totali = df_mov.loc[df_mov["Tipo"] == "Entrate", "Importo_Num"].sum()
+            uscite_totali = df_mov.loc[df_mov["Tipo"] == "Uscite", "Importo_Num"].sum()
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Entrate complessive", format_euro_it(entrate_totali))
+            m2.metric("Uscite complessive", format_euro_it(uscite_totali))
+            m3.metric("Differenza complessiva", format_euro_it(entrate_totali - uscite_totali))
 
 with tab_grafici:
     st.subheader("Analisi grafica")
