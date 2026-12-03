@@ -271,11 +271,13 @@ with tab_ins:
     opzioni_micro = {}
     for idx, r in df_cat_clean.sort_values("Sottocategoria").iterrows():
         sub_nome = str(r["Sottocategoria"]).strip()
+        dettagli_etichetta = []
+        if r["Tipo"] == "Entrate":
+            dettagli_etichetta.append("E")
         # Se ci sono due sottocategorie omonime in macro diverse, aggiunge la macro tra parentesi
         if conteggio_sub[sub_nome] > 1:
-            etichetta = f"{sub_nome} ({r['Macro_Categoria']})"
-        else:
-            etichetta = sub_nome
+            dettagli_etichetta.append(str(r["Macro_Categoria"]).strip())
+        etichetta = f"{sub_nome} ({' - '.join(dettagli_etichetta)})" if dettagli_etichetta else sub_nome
         opzioni_micro[etichetta] = {
             "tipo": r["Tipo"],
             "blocco": r["Blocco"],
