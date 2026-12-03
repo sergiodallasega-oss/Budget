@@ -478,17 +478,17 @@ with tab_pivot:
                             val = pd.to_numeric(row[col], errors="coerce")
                             if liv == "Saldo Netto":
                                 if pd.notna(val) and val > 0:
-                                    stile = "color: #111827; background-color: #86efac; font-weight: 700;"
+                                    stile = "color: #111827; background-color: #bbf7d0; font-weight: 700;"
                                 elif pd.notna(val) and val < 0:
-                                    stile = "color: #111827; background-color: #fca5a5; font-weight: 700;"
+                                    stile = "color: #111827; background-color: #fecaca; font-weight: 700;"
                                 else:
-                                    stile = "color: #111827; background-color: #e5e7eb; font-weight: 700;"
+                                    stile = "color: #111827; background-color: #f3f4f6; font-weight: 700;"
                             elif tipo_r == "Entrate":
-                                bg = "#86efac" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#bbf7d0"
+                                bg = "#dcfce7" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#f0fdf4"
                                 peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro") else ""
                                 stile = f"color: #111827; background-color: {bg};{peso}"
                             elif tipo_r == "Uscite":
-                                bg = "#fca5a5" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#fecaca"
+                                bg = "#fee2e2" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#fef2f2"
                                 peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro") else ""
                                 stile = f"color: #111827; background-color: {bg};{peso}"
 
@@ -573,16 +573,16 @@ with tab_pivot:
                     if col in mesi_e_tot:
                         val = pd.to_numeric(row[col], errors="coerce")
                         if r_tipo == "Entrate":
-                            stile = "color: #111827; background-color: #86efac; font-weight: 600;"
+                            stile = "color: #111827; background-color: #dcfce7; font-weight: 600;"
                         elif r_tipo == "Uscite":
-                            stile = "color: #111827; background-color: #fca5a5; font-weight: 600;"
+                            stile = "color: #111827; background-color: #fee2e2; font-weight: 600;"
                         elif r_tipo == "Differenza":
                             if pd.notna(val) and val > 0:
-                                stile = "color: #111827; background-color: #4ade80; font-weight: 700;"
+                                stile = "color: #111827; background-color: #bbf7d0; font-weight: 700;"
                             elif pd.notna(val) and val < 0:
-                                stile = "color: #111827; background-color: #f87171; font-weight: 700;"
+                                stile = "color: #111827; background-color: #fecaca; font-weight: 700;"
                             else:
-                                stile = "color: #111827; background-color: #e5e7eb; font-weight: 700;"
+                                stile = "color: #111827; background-color: #f3f4f6; font-weight: 700;"
 
                     stili.append(stile)
                 return stili
