@@ -204,7 +204,6 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
                 **blocco_vals,
             })
 
-    # Calcolo Saldo Netto mensile sull'intero anno base (Entrate - Uscite)
     ent_mese = df_anno_base[df_anno_base["Tipo"] == "Entrate"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
     usc_mese = df_anno_base[df_anno_base["Tipo"] == "Uscite"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
     saldo_vals = {}
@@ -245,7 +244,7 @@ tab_ins, tab_storico, tab_pivot, tab_grafici = st.tabs([
     "📈 Grafici",
 ])
 
-# --- TAB 1: INSERIMENTO ---
+# --- TAB 1: INSERIMENTO SEMPLIFICATO ---
 with tab_ins:
     st.subheader("Nuovo movimento")
     oggi = date.today()
@@ -254,7 +253,7 @@ with tab_ins:
     mesi_opzioni = list(range(1, 13))
     idx_mese_oggi = mesi_opzioni.index(oggi.month)
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2 = st.columns(2)
     with c1:
         anno_ins = st.selectbox("Anno", anni_opzioni, index=idx_anno_oggi)
     with c2:
@@ -264,31 +263,52 @@ with tab_ins:
             index=idx_mese_oggi,
             format_func=lambda m: f"{m:02d} - {MESI_ITA[m]}",
         )
+
+    # Preparazione elenco unico delle microcategorie (Sottocategorie)
+    df_cat_clean = df_cat.dropna(subset=["Sottocategoria"]).copy()
+    conteggio_sub = df_cat_clean["Sottocategoria"].value_counts()
+
+    opzioni_micro = {}
+    for idx, r in df_cat_clean.sort_values("Sottocategoria").iterrows():
+        sub_nome = str(r["Sottocategoria"]).strip()
+        # Se ci sono due sottocategorie omonime in macro diverse, aggiunge la macro tra parentesi
+        if conteggio_sub[sub_nome] > 1:
+            etichetta = f"{sub_nome} ({r['Macro_Categoria']})"
+        else:
+            etichetta = sub_nome
+        opzioni_micro[etichetta] = {
+            "tipo": r["Tipo"],
+            "blocco": r["Blocco"],
+            "macro": r["Macro_Categoria"],
+            "sottocat": sub_nome,
+        }
+
+    c3, c4 = st.columns([2, 1])
     with c3:
-        tipi_disp = sorted(df_cat["Tipo"].dropna().unique().tolist())
-        tipo_sel = st.selectbox("Tipo", tipi_disp)
+        micro_scelta = st.selectbox("Categoria (Microcategoria)", list(opzioni_micro.keys()))
     with c4:
         importo_val = st.number_input("Importo (€)", min_value=0.0, step=1.0, format="%.2f")
 
-    df_f1 = df_cat[df_cat["Tipo"] == tipo_sel]
-    blocchi_disp = sorted(df_f1["Blocco"].dropna().unique().tolist())
-    blocco_sel = st.selectbox("Blocco", blocchi_disp)
-
-    df_f2 = df_f1[df_f1["Blocco"] == blocco_sel]
-    macro_disp = sorted(df_f2["Macro_Categoria"].dropna().unique().tolist())
-    macro_sel = st.selectbox("Macro Categoria", macro_disp)
-
-    df_f3 = df_f2[df_f2["Macro_Categoria"] == macro_sel]
-    sub_disp = sorted(df_f3["Sottocategoria"].dropna().unique().tolist())
-    sub_sel = st.selectbox("Sottocategoria", sub_disp)
+    dati_cat = opzioni_micro[micro_scelta]
+    st.caption(f"Gerarchia: **{dati_cat['tipo']}** › {dati_cat['blocco']} › {dati_cat['macro']}")
 
     note_val = st.text_input("Note (opzionale)")
 
-    if st.button("Salva movimento su Google Sheets", type="primary"):
+    if st.button("Salva movimento su Google Sheets", type="primary", use_container_width=True):
         if importo_val <= 0:
             st.warning("Inserisci un importo maggiore di zero.")
         else:
-            append_movimento(df_mov, anno_ins, mese_ins, tipo_sel, blocco_sel, macro_sel, sub_sel, importo_val, note_val)
+            append_movimento(
+                df_mov,
+                anno_ins,
+                mese_ins,
+                dati_cat["tipo"],
+                dati_cat["blocco"],
+                dati_cat["macro"],
+                dati_cat["sottocat"],
+                importo_val,
+                note_val,
+            )
             st.cache_data.clear()
             st.success("Movimento salvato correttamente!")
             st.rerun()
@@ -300,11 +320,11 @@ with tab_ins:
     else:
         n_ultimi = st.selectbox("Numero di movimenti da mostrare", [5, 10, 20], index=0, key="ultimi_n")
         df_ultimi = df_mov.sort_values("ID_Num", ascending=False).head(n_ultimi).copy()
-        col_ult = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
+        col_ult = ["ID_Num", "Periodo", "Sottocategoria", "Importo_Num", "Note", "Tipo"]
         st.dataframe(
             df_ultimi[col_ult].rename(columns={
                 "ID_Num": "ID",
-                "Macro_Categoria": "Macro Categoria",
+                "Sottocategoria": "Categoria",
                 "Importo_Num": "Importo (€)",
             }),
             use_container_width=True,
@@ -452,11 +472,11 @@ with tab_pivot:
                 def evidenzia_righe(row):
                     liv = row["Livello"]
                     if liv == "Saldo Netto":
-                        return ["background-color: #1f3a2d; font-weight: bold"] * len(row)
+                        return ["background-color: #24523c; color: #ffffff; font-weight: bold"] * len(row)
                     if liv == "Subtotale Blocco":
-                        return ["background-color: #243447; font-weight: bold"] * len(row)
+                        return ["background-color: #2c4a6e; color: #ffffff; font-weight: bold"] * len(row)
                     if liv == "Subtotale Macro":
-                        return ["background-color: #2c2f36; font-weight: 600"] * len(row)
+                        return ["background-color: #3d4659; color: #ffffff; font-weight: 600"] * len(row)
                     return [""] * len(row)
 
                 styled = (
