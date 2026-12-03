@@ -523,4 +523,179 @@ with tab_pivot:
                 df_blocco_src = df_blocco_src[df_blocco_src["Tipo"] == tipo_filtro]
 
             righe_blocchi = []
-            for (t_val, b_val), grp in df_blocco_src.
+            for (t_val, b_val), grp in df_blocco_src.groupby(["Tipo", "Blocco"], sort=True):
+                per_m = grp.groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+                riga_b = {
+                    "Tipo": t_val,
+                    "Blocco": b_val,
+                    "RigaTipo": t_val,
+                }
+                for m in mesi_ordinati:
+                    riga_b[MESI_ITA[m]] = float(per_m.get(m, 0.0))
+                riga_b["Totale"] = sum(riga_b[MESI_ITA[m]] for m in mesi_ordinati)
+                righe_blocchi.append(riga_b)
+
+            ent_m_map = df_anno_base[df_anno_base["Tipo"] == "Entrate"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+            usc_m_map = df_anno_base[df_anno_base["Tipo"] == "Uscite"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
+
+            riga_tot_ent = {"Tipo": "Riepilogo", "Blocco": "Totale Entrate", "RigaTipo": "Entrate"}
+            riga_tot_usc = {"Tipo": "Riepilogo", "Blocco": "Totale Uscite", "RigaTipo": "Uscite"}
+            riga_diff_m = {"Tipo": "Riepilogo", "Blocco": "Differenza Mensile (Entrate - Uscite)", "RigaTipo": "Differenza"}
+
+            for m in mesi_ordinati:
+                nome_m = MESI_ITA[m]
+                e_val = float(ent_m_map.get(m, 0.0))
+                u_val = float(usc_m_map.get(m, 0.0))
+                riga_tot_ent[nome_m] = e_val
+                riga_tot_usc[nome_m] = u_val
+                riga_diff_m[nome_m] = e_val - u_val
+
+            riga_tot_ent["Totale"] = sum(riga_tot_ent[nome_m] for nome_m in nomi_mesi_p)
+            riga_tot_usc["Totale"] = sum(riga_tot_usc[nome_m] for nome_m in nomi_mesi_p)
+            riga_diff_m["Totale"] = sum(riga_diff_m[nome_m] for nome_m in nomi_mesi_p)
+
+            righe_blocchi.extend([riga_tot_ent, riga_tot_usc, riga_diff_m])
+            cols_blocco = ["Tipo", "Blocco"] + nomi_mesi_p + ["Totale"]
+            df_blocchi_full = pd.DataFrame(righe_blocchi)
+            df_blocchi_vis = df_blocchi_full[cols_blocco]
+            mesi_e_tot = nomi_mesi_p + ["Totale"]
+
+            def stile_blocchi_entrate_uscite(row):
+                idx_r = row.name
+                r_tipo = df_blocchi_full.loc[idx_r, "RigaTipo"]
+                stili = []
+
+                for col in cols_blocco:
+                    stile = "color: #111827; background-color: #ffffff;"
+                    if r_tipo in ("Entrate", "Uscite", "Differenza") and col == "Blocco":
+                        stile += " font-weight: 700;"
+
+                    if col in mesi_e_tot:
+                        val = pd.to_numeric(row[col], errors="coerce")
+                        if r_tipo == "Entrate":
+                            stile = "color: #111827; background-color: #86efac; font-weight: 600;"
+                        elif r_tipo == "Uscite":
+                            stile = "color: #111827; background-color: #fca5a5; font-weight: 600;"
+                        elif r_tipo == "Differenza":
+                            if pd.notna(val) and val > 0:
+                                stile = "color: #111827; background-color: #4ade80; font-weight: 700;"
+                            elif pd.notna(val) and val < 0:
+                                stile = "color: #111827; background-color: #f87171; font-weight: 700;"
+                            else:
+                                stile = "color: #111827; background-color: #e5e7eb; font-weight: 700;"
+
+                    stili.append(stile)
+                return stili
+
+            styled_blocchi = (
+                df_blocchi_vis.style
+                .apply(stile_blocchi_entrate_uscite, axis=1)
+                .format({col: format_numero_it for col in mesi_e_tot})
+                .set_properties(**{"text-align": "right"}, subset=mesi_e_tot)
+                .set_properties(**{"text-align": "left"}, subset=["Tipo", "Blocco"])
+            )
+            st.dataframe(styled_blocchi, use_container_width=True, hide_index=True)
+
+            st.markdown("### 📊 Riepilogo mensile: Entrate, Uscite e Saldo Netto")
+            df_chart_p = pd.DataFrame({
+                "Mese": nomi_mesi_p,
+                "Entrate": [float(ent_m_map.get(m, 0.0)) for m in mesi_ordinati],
+                "Uscite": [float(usc_m_map.get(m, 0.0)) for m in mesi_ordinati],
+            })
+            df_chart_p["Saldo Netto"] = df_chart_p["Entrate"] - df_chart_p["Uscite"]
+
+            fig_pivot = go.Figure()
+            fig_pivot.add_trace(go.Bar(
+                x=df_chart_p["Mese"],
+                y=df_chart_p["Entrate"],
+                name="Entrate",
+                marker=dict(color="#16a34a", cornerradius=6),
+                opacity=0.88,
+                hovertemplate="<b>Entrate</b> (%{x}): € %{y:,.2f}<extra></extra>",
+            ))
+            fig_pivot.add_trace(go.Bar(
+                x=df_chart_p["Mese"],
+                y=df_chart_p["Uscite"],
+                name="Uscite",
+                marker=dict(color="#dc2626", cornerradius=6),
+                opacity=0.88,
+                hovertemplate="<b>Uscite</b> (%{x}): € %{y:,.2f}<extra></extra>",
+            ))
+            fig_pivot.add_trace(go.Scatter(
+                x=df_chart_p["Mese"],
+                y=df_chart_p["Saldo Netto"],
+                name="Saldo Netto",
+                mode="lines+markers",
+                line=dict(color="#111827", width=3, shape="spline", smoothing=0.6),
+                marker=dict(
+                    size=9,
+                    color=["#16a34a" if v >= 0 else "#dc2626" for v in df_chart_p["Saldo Netto"]],
+                    line=dict(color="#111827", width=1.5),
+                ),
+                hovertemplate="<b>Saldo Netto</b> (%{x}): € %{y:,.2f}<extra></extra>",
+            ))
+
+            fig_pivot.add_hline(y=0, line_dash="dash", line_color="#6b7280", line_width=1.2)
+
+            fig_pivot.update_layout(
+                barmode="group",
+                bargap=0.28,
+                bargroupgap=0.1,
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+                font=dict(size=12, color="#111827"),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                margin=dict(l=16, r=16, t=45, b=16),
+                hovermode="x unified",
+                separators=",.",
+            )
+            fig_pivot.update_xaxes(showgrid=False)
+            fig_pivot.update_yaxes(
+                title="Importo (€)",
+                showgrid=True,
+                gridcolor="rgba(107, 114, 128, 0.2)",
+                griddash="dot",
+                tickformat=",.2f",
+            )
+
+            st.plotly_chart(fig_pivot, use_container_width=True, config={"locale": "it", "displayModeBar": False})
+
+with tab_grafici:
+    st.subheader("Analisi grafica")
+    if df_mov.empty:
+        st.info("Nessun dato disponibile per i grafici.")
+    else:
+        anni_g = sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+        anno_g_sel = st.selectbox("Anno di riferimento", anni_g, key="anno_grafici")
+        df_g = df_mov[df_mov["Anno"] == anno_g_sel].copy()
+        df_g["Mese_Ord"] = df_g["Mese_Num"].map(MESI_ITA)
+
+        mensile = (
+            df_g.groupby(["Mese_Num", "Mese_Ord", "Tipo"], as_index=False)["Importo_Num"]
+            .sum()
+            .sort_values("Mese_Num")
+        )
+        fig_bar = px.bar(
+            mensile,
+            x="Mese_Ord",
+            y="Importo_Num",
+            color="Tipo",
+            barmode="group",
+            title=f"Entrate vs Uscite per mese ({anno_g_sel})",
+            labels={"Mese_Ord": "Mese", "Importo_Num": "Importo (€)"},
+        )
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+        usc_macro = (
+            df_g[df_g["Tipo"] == "Uscite"]
+            .groupby(["Blocco", "Macro_Categoria"], as_index=False)["Importo_Num"]
+            .sum()
+        )
+        if not usc_macro.empty:
+            fig_pie = px.pie(
+                usc_macro,
+                values="Importo_Num",
+                names="Macro_Categoria",
+                title=f"Ripartizione Uscite per Macro Categoria ({anno_g_sel})",
+            )
+            st.plotly_chart(fig_pie, use_container_width=True)
