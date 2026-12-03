@@ -241,7 +241,6 @@ def build_confronto_annuale(df_mov, tipo_filtro="Tutti"):
         df_tipo = df[df["Tipo"] == tipo]
         for blocco in sorted(df_tipo["Blocco"].dropna().unique().tolist(), key=str):
             riga_blocco = {"Voce": f"{tipo} - Blocco: {blocco}", "Livello": "Blocco"}
-            riga_macro = None
             for anno in anni:
                 riga_blocco[str(anno)] = float(df_tipo.loc[(df_tipo["Anno"] == anno) & (df_tipo["Blocco"] == blocco), "Importo_Num"].sum())
             riga_blocco["Totale"] = sum(riga_blocco[str(a)] for a in anni)
@@ -282,10 +281,10 @@ def stile_confronto_annuale(df):
                     stile[i] = "background-color: #dff3e6; color: #16803a; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d" if float(valore) >= 0 else "background-color: #fde2df; color: #c0392b; font-weight: 800; border-top: 2px solid #172b4d; border-bottom: 2px solid #172b4d"
         return stile
 
-    return (
-        df.drop(columns="Livello").style
+    styler = (
+        df.style
         .apply(stile_riga, axis=1)
-        .format(formatter_colonne_importo(df.drop(columns="Livello")))
+        .format(formatter_colonne_importo(df))
         .set_table_styles([
             {"selector": "th", "props": [("background-color", "#172b4d"), ("color", "white"),
                                          ("font-weight", "700"), ("border", "1px solid #334766"),
@@ -296,6 +295,7 @@ def stile_confronto_annuale(df):
         .set_properties(subset=["Voce"], **{"text-align": "left", "min-width": "300px", "white-space": "nowrap"})
         .set_properties(subset=numeric_cols, **{"text-align": "right", "min-width": "115px", "font-variant-numeric": "tabular-nums"})
     )
+    return styler.hide(axis="columns", subset=["Livello"])
 
 
 def stile_tabella_blocchi(df):
