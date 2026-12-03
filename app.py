@@ -234,15 +234,23 @@ def build_riepilogo_blocchi(df_anno: pd.DataFrame) -> pd.DataFrame:
     nomi_mesi = [MESI_ITA[m] for m in mesi_presenti]
 
     righe = []
-    for blocco in sorted(df_anno["Blocco"].dropna().unique().tolist()):
-        df_blocco = df_anno[df_anno["Blocco"] == blocco]
-        riga = {"Blocco": blocco}
+
+    entrate = df_anno[df_anno["Tipo"] == "Entrate"]
+    riga_entrate = {"Voce": "Entrate (Tutte)"}
+    for mese_num in mesi_presenti:
+        totale = entrate.loc[entrate["Mese_Num"] == mese_num, "Importo_Num"].sum()
+        riga_entrate[MESI_ITA[mese_num]] = float(totale)
+    riga_entrate["Totale Anno"] = sum(riga_entrate[nome] for nome in nomi_mesi)
+    riga_entrate["Media Mensile"] = riga_entrate["Totale Anno"] / max(len(mesi_presenti), 1)
+    righe.append(riga_entrate)
+
+    for blocco in sorted(df_anno.loc[df_anno["Tipo"] == "Uscite", "Blocco"].dropna().unique().tolist()):
+        uscite = df_anno[(df_anno["Tipo"] == "Uscite") & (df_anno["Blocco"] == blocco)]
+        riga = {"Voce": f"Uscita - {blocco}"}
 
         for mese_num in mesi_presenti:
-            df_mese = df_blocco[df_blocco["Mese_Num"] == mese_num]
-            entrate = df_mese.loc[df_mese["Tipo"] == "Entrate", "Importo_Num"].sum()
-            uscite = df_mese.loc[df_mese["Tipo"] == "Uscite", "Importo_Num"].sum()
-            riga[MESI_ITA[mese_num]] = float(entrate - uscite)
+            totale = uscite.loc[uscite["Mese_Num"] == mese_num, "Importo_Num"].sum()
+            riga[MESI_ITA[mese_num]] = float(totale)
 
         riga["Totale Anno"] = sum(riga[nome] for nome in nomi_mesi)
         riga["Media Mensile"] = riga["Totale Anno"] / max(len(mesi_presenti), 1)
@@ -287,7 +295,6 @@ with tab_ins:
             format_func=lambda m: f"{m:02d} - {MESI_ITA[m]}",
         )
 
-    # Preparazione elenco unico delle microcategorie (Sottocategorie)
     df_cat_clean = df_cat.dropna(subset=["Sottocategoria"]).copy()
     conteggio_sub = df_cat_clean["Sottocategoria"].value_counts()
 
@@ -297,7 +304,6 @@ with tab_ins:
         dettagli_etichetta = []
         if r["Tipo"] == "Entrate":
             dettagli_etichetta.append("E")
-        # Se ci sono due sottocategorie omonime in macro diverse, aggiunge la macro tra parentesi
         if conteggio_sub[sub_nome] > 1:
             dettagli_etichetta.append(str(r["Macro_Categoria"]).strip())
         etichetta = f"{sub_nome} ({' - '.join(dettagli_etichetta)})" if dettagli_etichetta else sub_nome
@@ -524,10 +530,7 @@ with tab_pivot:
             if pivot_blocchi.empty:
                 st.info("Nessun dato disponibile per i blocchi.")
             else:
-                num_cols_blocchi = [
-                    c for c in pivot_blocchi.columns
-                    if c not in ["Blocco"]
-                ]
+                num_cols_blocchi = [c for c in pivot_blocchi.columns if c not in ["Voce"]]
                 styled_blocchi = pivot_blocchi.style.format(
                     {col: "{:.2f}" for col in num_cols_blocchi}
                 )
