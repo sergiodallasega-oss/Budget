@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Budget Sergio", page_icon="💶", layout="wide")
+st.set_page_config(page_title="Budget Sergio", page_icon="Budget-images.png", layout="wide")
 
 MESI_ITA = {
     1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile",
@@ -288,7 +288,7 @@ with tab_ins:
 
     note_val = st.text_input("Note (opzionale)")
 
-    if st.button("Salva movimento su Google Sheets", type="primary", use_container_width=True):
+    if st.button("Salva movimento su Google Sheets", type="primary", width="stretch"):
         if importo_val <= 0:
             st.warning("Inserisci un importo maggiore di zero.")
         else:
@@ -321,7 +321,7 @@ with tab_ins:
                 "Sottocategoria": "Categoria",
                 "Importo_Num": "Importo (€)",
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -358,7 +358,7 @@ with tab_storico:
         colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         st.dataframe(
             df_st_vis[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -421,7 +421,7 @@ with tab_storico:
 
             b_upd, b_del = st.columns(2)
             with b_upd:
-                if st.button("💾 Salva modifiche", type="primary", use_container_width=True):
+                if st.button("💾 Salva modifiche", type="primary", width="stretch"):
                     if edit_imp <= 0:
                         st.warning("L'importo deve essere maggiore di zero.")
                     else:
@@ -431,7 +431,7 @@ with tab_storico:
                         st.rerun()
             with b_del:
                 conferma_del = st.checkbox("Conferma eliminazione definitiva", key=f"chk_del_{id_scelto}")
-                if st.button("🗑️ Elimina movimento", disabled=not conferma_del, use_container_width=True):
+                if st.button("🗑️ Elimina movimento", disabled=not conferma_del, width="stretch"):
                     try:
                         delete_movimento(id_scelto)
                         st.cache_data.clear()
@@ -502,7 +502,7 @@ with tab_pivot:
                     .set_properties(**{"text-align": "right"}, subset=num_cols)
                     .set_properties(**{"text-align": "left"}, subset=["Voce"])
                 )
-                st.dataframe(styled, use_container_width=True, hide_index=True)
+                st.dataframe(styled, width="stretch", hide_index=True)
 
             ent_anno = df_anno_base[df_anno_base["Tipo"] == "Entrate"]["Importo_Num"].sum()
             usc_anno = df_anno_base[df_anno_base["Tipo"] == "Uscite"]["Importo_Num"].sum()
@@ -595,7 +595,7 @@ with tab_pivot:
                 .set_properties(**{"text-align": "right"}, subset=mesi_e_tot)
                 .set_properties(**{"text-align": "left"}, subset=["Tipo", "Blocco"])
             )
-            st.dataframe(styled_blocchi, use_container_width=True, hide_index=True)
+            st.dataframe(styled_blocchi, width="stretch", hide_index=True)
 
             st.markdown("### 📊 Riepilogo mensile: Entrate, Uscite e Saldo Netto")
             df_chart_p = pd.DataFrame({
@@ -659,7 +659,7 @@ with tab_pivot:
                 tickformat=",.2f",
             )
 
-            st.plotly_chart(fig_pivot, use_container_width=True, config={"locale": "it", "displayModeBar": False})
+            st.plotly_chart(fig_pivot, width="stretch", config={"locale": "it", "displayModeBar": False})
 
 with tab_grafici:
     st.subheader("Analisi grafica")
@@ -685,7 +685,7 @@ with tab_grafici:
             title=f"Entrate vs Uscite per mese ({anno_g_sel})",
             labels={"Mese_Ord": "Mese", "Importo_Num": "Importo (€)"},
         )
-        st.plotly_chart(fig_bar, use_container_width=True)
+        st.plotly_chart(fig_bar, width="stretch")
 
         usc_macro = (
             df_g[df_g["Tipo"] == "Uscite"]
@@ -699,4 +699,4 @@ with tab_grafici:
                 names="Macro_Categoria",
                 title=f"Ripartizione Uscite per Macro Categoria ({anno_g_sel})",
             )
-            st.plotly_chart(fig_pie, use_container_width=True)
+            st.plotly_chart(fig_pie, width="stretch")
