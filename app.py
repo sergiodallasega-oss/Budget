@@ -44,7 +44,7 @@ def format_euro_it(val):
     return f"€ {format_numero_it(val)}"
 
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=600)
 def load_data():
     resp = requests.get(
         st.secrets["apps_script_url"],
@@ -354,9 +354,10 @@ with tab_storico:
             )
             df_st = df_st[mask_q]
 
+        df_st_vis = df_st.head(50)
         colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         st.dataframe(
-            df_st[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
+            df_st_vis[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
             use_container_width=True,
             hide_index=True,
         )
@@ -369,10 +370,10 @@ with tab_storico:
         else:
             opzioni_mov = {
                 int(r["ID_Num"]): f"ID {int(r['ID_Num'])} | {r['Periodo']} | {r['Macro_Categoria']} - {r['Sottocategoria']} | € {r['Importo_Num']:.2f}"
-                for _, r in df_st.head(100).iterrows()
+                for _, r in df_st.head(50).iterrows()
             }
             id_scelto = st.selectbox(
-                "Seleziona movimento (mostrati i primi 100 filtrati)",
+                "Seleziona movimento (mostrati i primi 50 filtrati)",
                 options=list(opzioni_mov.keys()),
                 format_func=lambda x: opzioni_mov[x],
             )
@@ -467,32 +468,31 @@ with tab_pivot:
                 def stile_celle_entrate_uscite(row):
                     liv = row["Livello"]
                     tipo_r = row["Tipo"]
+                    peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro", "Saldo Netto") else ""
+                    base_cell = f"color: #111827; background-color: #ffffff;{peso}"
                     stili = []
 
                     for col in pivot_display.columns:
-                        stile = "color: #111827; background-color: #ffffff;"
-                        if liv in ("Subtotale Blocco", "Subtotale Macro", "Saldo Netto"):
-                            stile += " font-weight: 700;"
+                        if col not in num_cols:
+                            stili.append(base_cell)
+                            continue
 
-                        if col in num_cols:
-                            val = pd.to_numeric(row[col], errors="coerce")
-                            if liv == "Saldo Netto":
-                                if pd.notna(val) and val > 0:
-                                    stile = "color: #111827; background-color: #bbf7d0; font-weight: 700;"
-                                elif pd.notna(val) and val < 0:
-                                    stile = "color: #111827; background-color: #fecaca; font-weight: 700;"
-                                else:
-                                    stile = "color: #111827; background-color: #f3f4f6; font-weight: 700;"
-                            elif tipo_r == "Entrate":
-                                bg = "#dcfce7" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#f0fdf4"
-                                peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro") else ""
-                                stile = f"color: #111827; background-color: {bg};{peso}"
-                            elif tipo_r == "Uscite":
-                                bg = "#fee2e2" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#fef2f2"
-                                peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro") else ""
-                                stile = f"color: #111827; background-color: {bg};{peso}"
-
-                        stili.append(stile)
+                        val = row[col]
+                        if liv == "Saldo Netto":
+                            if val > 0:
+                                stili.append("color: #111827; background-color: #bbf7d0; font-weight: 700;")
+                            elif val < 0:
+                                stili.append("color: #111827; background-color: #fecaca; font-weight: 700;")
+                            else:
+                                stili.append("color: #111827; background-color: #f3f4f6; font-weight: 700;")
+                        elif tipo_r == "Entrate":
+                            bg = "#dcfce7" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#f0fdf4"
+                            stili.append(f"color: #111827; background-color: {bg};{peso}")
+                        elif tipo_r == "Uscite":
+                            bg = "#fee2e2" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#fef2f2"
+                            stili.append(f"color: #111827; background-color: {bg};{peso}")
+                        else:
+                            stili.append(base_cell)
                     return stili
 
                 styled = (
@@ -563,28 +563,29 @@ with tab_pivot:
             def stile_blocchi_entrate_uscite(row):
                 idx_r = row.name
                 r_tipo = df_blocchi_full.loc[idx_r, "RigaTipo"]
+                peso = " font-weight: 700;" if r_tipo in ("Entrate", "Uscite", "Differenza") else ""
+                base_cell = f"color: #111827; background-color: #ffffff;{peso}"
                 stili = []
 
                 for col in cols_blocco:
-                    stile = "color: #111827; background-color: #ffffff;"
-                    if r_tipo in ("Entrate", "Uscite", "Differenza") and col == "Blocco":
-                        stile += " font-weight: 700;"
+                    if col not in mesi_e_tot:
+                        stili.append(base_cell)
+                        continue
 
-                    if col in mesi_e_tot:
-                        val = pd.to_numeric(row[col], errors="coerce")
-                        if r_tipo == "Entrate":
-                            stile = "color: #111827; background-color: #dcfce7; font-weight: 600;"
-                        elif r_tipo == "Uscite":
-                            stile = "color: #111827; background-color: #fee2e2; font-weight: 600;"
-                        elif r_tipo == "Differenza":
-                            if pd.notna(val) and val > 0:
-                                stile = "color: #111827; background-color: #bbf7d0; font-weight: 700;"
-                            elif pd.notna(val) and val < 0:
-                                stile = "color: #111827; background-color: #fecaca; font-weight: 700;"
-                            else:
-                                stile = "color: #111827; background-color: #f3f4f6; font-weight: 700;"
-
-                    stili.append(stile)
+                    val = row[col]
+                    if r_tipo == "Entrate":
+                        stili.append("color: #111827; background-color: #dcfce7; font-weight: 600;")
+                    elif r_tipo == "Uscite":
+                        stili.append("color: #111827; background-color: #fee2e2; font-weight: 600;")
+                    elif r_tipo == "Differenza":
+                        if val > 0:
+                            stili.append("color: #111827; background-color: #bbf7d0; font-weight: 700;")
+                        elif val < 0:
+                            stili.append("color: #111827; background-color: #fecaca; font-weight: 700;")
+                        else:
+                            stili.append("color: #111827; background-color: #f3f4f6; font-weight: 700;")
+                    else:
+                        stili.append(base_cell)
                 return stili
 
             styled_blocchi = (
