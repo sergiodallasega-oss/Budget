@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Budget Sergio", page_icon="Budget-images.png", layout="wide")
+st.set_page_config(page_title="Budget Sergio", page_icon="💶", layout="wide")
 
 MESI_ITA = {
     1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile",
