@@ -237,6 +237,56 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
     return pd.DataFrame(righe)[colonne_finali]
 
 
+def build_riepilogo_macro_per_anno(df_mov_base: pd.DataFrame, tipo_filtro: str) -> pd.DataFrame:
+    df_sub = df_mov_base[df_mov_base["Anno"] > 0].copy()
+    if tipo_filtro != "Tutti":
+        df_sub = df_sub[df_sub["Tipo"] == tipo_filtro]
+
+    if df_sub.empty:
+        return pd.DataFrame()
+
+    anni_ordinati = sorted(df_sub["Anno"].unique().astype(int).tolist())
+    col_anni = [str(a) for a in anni_ordinati]
+
+    righe = []
+    for tipo_val, g_tipo in df_sub.groupby("Tipo", sort=True):
+        for macro_val, g_macro in g_tipo.groupby("Macro_Categoria", sort=True):
+            macro_nome = "" if pd.isna(macro_val) else str(macro_val).strip()
+            per_anno = g_macro.groupby("Anno")["Importo_Num"].sum().to_dict()
+            riga = {
+                "Tipo": tipo_val,
+                "Macro Categoria": macro_nome,
+                "RigaTipo": tipo_val,
+            }
+            for a in anni_ordinati:
+                riga[str(a)] = float(per_anno.get(a, 0.0))
+            riga["Totale"] = sum(riga[str(a)] for a in anni_ordinati)
+            righe.append(riga)
+
+    df_all_anni = df_mov_base[df_mov_base["Anno"] > 0]
+    ent_a_map = df_all_anni[df_all_anni["Tipo"] == "Entrate"].groupby("Anno")["Importo_Num"].sum().to_dict()
+    usc_a_map = df_all_anni[df_all_anni["Tipo"] == "Uscite"].groupby("Anno")["Importo_Num"].sum().to_dict()
+
+    riga_tot_ent = {"Tipo": "Riepilogo", "Macro Categoria": "Totale Entrate", "RigaTipo": "Entrate"}
+    riga_tot_usc = {"Tipo": "Riepilogo", "Macro Categoria": "Totale Uscite", "RigaTipo": "Uscite"}
+    riga_saldo_a = {"Tipo": "Riepilogo", "Macro Categoria": "Saldo Netto (Entrate - Uscite)", "RigaTipo": "Saldo"}
+
+    for a in anni_ordinati:
+        col_a = str(a)
+        e_val = float(ent_a_map.get(a, 0.0))
+        u_val = float(usc_a_map.get(a, 0.0))
+        riga_tot_ent[col_a] = e_val
+        riga_tot_usc[col_a] = u_val
+        riga_saldo_a[col_a] = e_val - u_val
+
+    riga_tot_ent["Totale"] = sum(riga_tot_ent[c] for c in col_anni)
+    riga_tot_usc["Totale"] = sum(riga_tot_usc[c] for c in col_anni)
+    riga_saldo_a["Totale"] = sum(riga_saldo_a[c] for c in col_anni)
+
+    righe.extend([riga_tot_ent, riga_tot_usc, riga_saldo_a])
+    return pd.DataFrame(righe)
+
+
 def filtra_parole_chiave(df: pd.DataFrame, query_str: str, logica: str = "AND") -> pd.DataFrame:
     tokens = [t.strip().lower() for t in (query_str or "").replace(",", " ").split() if t.strip()]
     if not tokens or df.empty:
@@ -674,6 +724,52 @@ with tab_pivot:
                 .set_properties(**{"text-align": "left"}, subset=["Tipo", "Blocco"])
             )
             st.dataframe(styled_blocchi, use_container_width=True, hide_index=True)
+
+            st.markdown("### 📅 Riepilogo per Macro Categoria e Anno")
+            df_macro_anno_full = build_riepilogo_macro_per_anno(df_mov, tipo_filtro)
+            if df_macro_anno_full.empty:
+                st.info("Nessun dato annuale disponibile per il filtro selezionato.")
+            else:
+                anni_cols_vis = [
+                    c for c in df_macro_anno_full.columns
+                    if c not in ["Tipo", "Macro Categoria", "RigaTipo", "Totale"]
+                ]
+                num_cols_ma = anni_cols_vis + ["Totale"]
+                cols_ma_vis = ["Tipo", "Macro Categoria"] + num_cols_ma
+                df_macro_anno_vis = df_macro_anno_full[cols_ma_vis]
+
+                def stile_macro_anno(row):
+                    r_tipo = df_macro_anno_full.loc[row.name, "RigaTipo"]
+                    is_summary = r_tipo in ("Entrate", "Uscite", "Saldo") and row["Tipo"] == "Riepilogo"
+                    peso = " font-weight: 700;" if is_summary else ""
+                    base_cell = f"color: #111827; background-color: #ffffff;{peso}"
+                    stili = []
+                    for col in cols_ma_vis:
+                        if col not in num_cols_ma:
+                            stili.append(base_cell)
+                            continue
+                        val = row[col]
+                        if r_tipo == "Entrate":
+                            bg = "#dcfce7" if is_summary else "#f0fdf4"
+                            stili.append(f"color: #111827; background-color: {bg};{peso}")
+                        elif r_tipo == "Uscite":
+                            bg = "#fee2e2" if is_summary else "#fef2f2"
+                            stili.append(f"color: #111827; background-color: {bg};{peso}")
+                        elif r_tipo == "Saldo":
+                            bg = "#bbf7d0" if val > 0 else ("#fecaca" if val < 0 else "#f3f4f6")
+                            stili.append(f"color: #111827; background-color: {bg}; font-weight: 700;")
+                        else:
+                            stili.append(base_cell)
+                    return stili
+
+                styled_ma = (
+                    df_macro_anno_vis.style
+                    .apply(stile_macro_anno, axis=1)
+                    .format({col: format_numero_it for col in num_cols_ma})
+                    .set_properties(**{"text-align": "right"}, subset=num_cols_ma)
+                    .set_properties(**{"text-align": "left"}, subset=["Tipo", "Macro Categoria"])
+                )
+                st.dataframe(styled_ma, use_container_width=True, hide_index=True)
 
             st.markdown("### 📊 Riepilogo mensile: Entrate, Uscite e Saldo Netto")
             df_chart_p = pd.DataFrame({
