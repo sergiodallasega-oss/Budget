@@ -189,13 +189,32 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
 
     righe = []
     for tipo_val, g_tipo in df_sub.groupby("Tipo", sort=True):
-        for _, g_macro in g_tipo.groupby("Macro_Categoria", sort=True):
-            macro_nome = g_macro["Macro_Categoria"].iloc[0]
+        for blocco_val, g_blocco in g_tipo.groupby("Blocco", sort=True):
+            for macro_val, g_macro in g_blocco.groupby("Macro_Categoria", sort=True):
+                for sub_val, g_sub in g_macro.groupby("Sottocategoria", sort=True):
+                    righe.append({
+                        "Voce": f"    • {sub_val}",
+                        "Tipo": tipo_val,
+                        "Blocco": blocco_val,
+                        "Macro Categoria": macro_val,
+                        "Livello": "Dettaglio",
+                        **agg_mese(g_sub),
+                    })
+                righe.append({
+                    "Voce": f"  ▸ Totale {macro_val}",
+                    "Tipo": tipo_val,
+                    "Blocco": blocco_val,
+                    "Macro Categoria": macro_val,
+                    "Livello": "Subtotale Macro",
+                    **agg_mese(g_macro),
+                })
             righe.append({
-                "Voce": f"▸ {macro_nome}",
+                "Voce": f"■ Totale Blocco: {blocco_val}",
                 "Tipo": tipo_val,
-                "Livello": "Subtotale Macro",
-                **agg_mese(g_macro),
+                "Blocco": blocco_val,
+                "Macro Categoria": "",
+                "Livello": "Subtotale Blocco",
+                **agg_mese(g_blocco),
             })
 
     ent_mese = df_anno_base[df_anno_base["Tipo"] == "Entrate"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
@@ -208,11 +227,13 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
     righe.append({
         "Voce": "⚖️ SALDO NETTO MENSILE (Entrate - Uscite)",
         "Tipo": "Riepilogo",
+        "Blocco": "",
+        "Macro Categoria": "",
         "Livello": "Saldo Netto",
         **saldo_vals,
     })
 
-    colonne_finali = ["Voce", "Tipo", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
+    colonne_finali = ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
     return pd.DataFrame(righe)[colonne_finali]
 
 
@@ -448,12 +469,15 @@ with tab_pivot:
             if pivot_display.empty:
                 st.info("Nessun dato per i filtri selezionati.")
             else:
-                num_cols = [c for c in pivot_display.columns if c not in ["Voce", "Tipo", "Livello"]]
+                num_cols = [
+                    c for c in pivot_display.columns
+                    if c not in ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"]
+                ]
 
                 def stile_celle_entrate_uscite(row):
                     liv = row["Livello"]
                     tipo_r = row["Tipo"]
-                    peso = " font-weight: 700;"
+                    peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro", "Saldo Netto") else ""
                     base_cell = f"color: #111827; background-color: #ffffff;{peso}"
                     stili = []
                     for col in pivot_display.columns:
@@ -465,9 +489,11 @@ with tab_pivot:
                             bg = "#bbf7d0" if val > 0 else ("#fecaca" if val < 0 else "#f3f4f6")
                             stili.append(f"color: #111827; background-color: {bg}; font-weight: 700;")
                         elif tipo_r == "Entrate":
-                            stili.append(f"color: #111827; background-color: #dcfce7;{peso}")
+                            bg = "#dcfce7" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#f0fdf4"
+                            stili.append(f"color: #111827; background-color: {bg};{peso}")
                         elif tipo_r == "Uscite":
-                            stili.append(f"color: #111827; background-color: #fee2e2;{peso}")
+                            bg = "#fee2e2" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#fef2f2"
+                            stili.append(f"color: #111827; background-color: {bg};{peso}")
                         else:
                             stili.append(base_cell)
                     return stili
@@ -485,6 +511,8 @@ with tab_pivot:
                     hide_index=True,
                     column_config={
                         "Tipo": None,
+                        "Blocco": None,
+                        "Macro Categoria": None,
                         "Livello": None,
                     },
                 )
