@@ -237,6 +237,33 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
     return pd.DataFrame(righe)[colonne_finali]
 
 
+def filtra_parole_chiave(df: pd.DataFrame, query_str: str, logica: str = "AND") -> pd.DataFrame:
+    tokens = [t.strip().lower() for t in (query_str or "").replace(",", " ").split() if t.strip()]
+    if not tokens or df.empty:
+        return df
+
+    testo_ricerca = (
+        df["ID_Num"].astype(str) + " "
+        + df["Periodo"].astype(str) + " "
+        + df["Tipo"].astype(str) + " "
+        + df["Blocco"].astype(str) + " "
+        + df["Macro_Categoria"].astype(str) + " "
+        + df["Sottocategoria"].astype(str) + " "
+        + df["Note"].astype(str)
+    ).str.lower()
+
+    if logica == "OR":
+        mask = pd.Series(False, index=df.index)
+        for tok in tokens:
+            mask = mask | testo_ricerca.str.contains(tok, regex=False, na=False)
+    else:
+        mask = pd.Series(True, index=df.index)
+        for tok in tokens:
+            mask = mask & testo_ricerca.str.contains(tok, regex=False, na=False)
+
+    return df[mask]
+
+
 st.title("📊 Budget Sergio — Web App")
 
 try:
@@ -334,11 +361,19 @@ with tab_ins:
         )
 
 with tab_storico:
-    st.subheader("Storico movimenti")
+    st.subheader("Storico movimenti — Ricerca e filtri")
     if df_mov.empty:
         st.info("Nessun movimento presente.")
     else:
-        f1, f2, f3 = st.columns(3)
+        if st.button("🔄 Azzera filtri", key="st_reset"):
+            for k in [
+                "st_anno", "st_mese", "st_tipo", "st_blocco", "st_macro", "st_sub",
+                "st_cerca", "st_logica", "st_min", "st_max", "st_limit",
+            ]:
+                st.session_state.pop(k, None)
+            st.rerun()
+
+        f1, f2, f3, f4 = st.columns(4)
         with f1:
             anni_st = ["Tutti"] + sorted([a for a in df_mov["Anno"].unique() if a > 0], reverse=True)
             anno_st = st.selectbox("Anno", anni_st, key="st_anno")
@@ -346,23 +381,67 @@ with tab_storico:
             mesi_st = ["Tutti"] + [MESI_ITA[m] for m in range(1, 13)]
             mese_st = st.selectbox("Mese", mesi_st, key="st_mese")
         with f3:
-            cerca_txt = st.text_input("Cerca (categoria o note)", key="st_cerca")
+            tipi_st = ["Tutti"] + sorted([t for t in df_mov["Tipo"].dropna().unique() if str(t).strip()])
+            tipo_st = st.selectbox("Tipo", tipi_st, key="st_tipo")
+        with f4:
+            blocchi_src = df_mov if tipo_st == "Tutti" else df_mov[df_mov["Tipo"] == tipo_st]
+            blocchi_st = ["Tutti"] + sorted([b for b in blocchi_src["Blocco"].dropna().unique() if str(b).strip()])
+            blocco_st = st.selectbox("Blocco", blocchi_st, key="st_blocco")
+
+        f5, f6, f7, f8 = st.columns([2, 2, 1, 1])
+        with f5:
+            macro_src = blocchi_src if blocco_st == "Tutti" else blocchi_src[blocchi_src["Blocco"] == blocco_st]
+            macro_st_opts = ["Tutti"] + sorted([m for m in macro_src["Macro_Categoria"].dropna().unique() if str(m).strip()])
+            macro_st = st.selectbox("Macro Categoria", macro_st_opts, key="st_macro")
+        with f6:
+            sub_src = macro_src if macro_st == "Tutti" else macro_src[macro_src["Macro_Categoria"] == macro_st]
+            sub_st_opts = ["Tutti"] + sorted([s for s in sub_src["Sottocategoria"].dropna().unique() if str(s).strip()])
+            sub_st = st.selectbox("Sottocategoria", sub_st_opts, key="st_sub")
+        with f7:
+            min_imp = st.number_input("Importo min (€)", min_value=0.0, value=0.0, step=10.0, format="%.2f", key="st_min")
+        with f8:
+            max_imp = st.number_input("Importo max (€) (0=∞)", min_value=0.0, value=0.0, step=10.0, format="%.2f", key="st_max")
+
+        rk1, rk2, rk3 = st.columns([4, 1, 1])
+        with rk1:
+            cerca_txt = st.text_input(
+                "Parole chiave (anche multiple, separate da spazio o virgola)",
+                placeholder="es. affitto bolletta gennaio",
+                key="st_cerca",
+            )
+        with rk2:
+            logica_kw = st.selectbox("Logica", ["AND", "OR"], key="st_logica")
+        with rk3:
+            limite_righe = st.selectbox("Max righe", [50, 100, 250, 500], index=0, key="st_limit")
 
         df_st = df_mov.sort_values("ID_Num", ascending=False).copy()
         if anno_st != "Tutti":
             df_st = df_st[df_st["Anno"] == anno_st]
         if mese_st != "Tutti":
             df_st = df_st[df_st["Mese_Num"] == NOME_MESE_TO_NUM[mese_st]]
+        if tipo_st != "Tutti":
+            df_st = df_st[df_st["Tipo"] == tipo_st]
+        if blocco_st != "Tutti":
+            df_st = df_st[df_st["Blocco"] == blocco_st]
+        if macro_st != "Tutti":
+            df_st = df_st[df_st["Macro_Categoria"] == macro_st]
+        if sub_st != "Tutti":
+            df_st = df_st[df_st["Sottocategoria"] == sub_st]
+        if min_imp > 0:
+            df_st = df_st[df_st["Importo_Num"] >= min_imp]
+        if max_imp > 0:
+            df_st = df_st[df_st["Importo_Num"] <= max_imp]
         if cerca_txt.strip():
-            q = cerca_txt.strip().lower()
-            mask_q = (
-                df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q, na=False)
-                | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q, na=False)
-                | df_st["Note"].astype(str).str.lower().str.contains(q, na=False)
-            )
-            df_st = df_st[mask_q]
+            df_st = filtra_parole_chiave(df_st, cerca_txt, logica=logica_kw)
 
-        df_st_vis = df_st.head(50)
+        tot_filtrato = float(df_st["Importo_Num"].sum()) if not df_st.empty else 0.0
+        media_filtrata = float(df_st["Importo_Num"].mean()) if not df_st.empty else 0.0
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Movimenti trovati", len(df_st))
+        k2.metric("Totale filtrato", format_euro_it(tot_filtrato))
+        k3.metric("Importo medio", format_euro_it(media_filtrata))
+
+        df_st_vis = df_st.head(int(limite_righe))
         colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         st.dataframe(
             df_st_vis[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
@@ -383,7 +462,7 @@ with tab_storico:
                 for _, r in df_st_vis.iterrows()
             }
             id_scelto = st.selectbox(
-                "Seleziona movimento (mostrati i primi 50 filtrati)",
+                f"Seleziona movimento (mostrati i primi {int(limite_righe)} filtrati)",
                 options=list(opzioni_mov.keys()),
                 format_func=lambda x: opzioni_mov[x],
             )
