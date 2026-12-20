@@ -775,63 +775,97 @@ with tab_pivot:
                 if not df_macro_only.empty and anni_cols_vis:
                     df_macro_only["Etichetta"] = df_macro_only["Tipo"] + " — " + df_macro_only["Macro Categoria"]
                     macro_options = df_macro_only["Etichetta"].tolist()
-                    default_macros = macro_options[: min(5, len(macro_options))]
-                    selected_macros = st.multiselect(
-                        "Seleziona Macro Categorie per il grafico a linee annuale",
-                        options=macro_options,
-                        default=default_macros,
-                        key="macro_line_select",
-                    )
+                    default_macros = macro_options[: min(6, len(macro_options))]
 
-                    fig_macro_line = go.Figure()
-                    df_plot_m = df_macro_only[df_macro_only["Etichetta"].isin(selected_macros)]
-                    for _, r_m in df_plot_m.iterrows():
-                        y_vals = [float(r_m[a]) for a in anni_cols_vis]
-                        fig_macro_line.add_trace(go.Scatter(
+                    ctrl_col1, ctrl_col2 = st.columns([3, 2])
+                    with ctrl_col1:
+                        selected_macros = st.multiselect(
+                            "Macro Categorie da confrontare",
+                            options=macro_options,
+                            default=default_macros,
+                            key="macro_line_select",
+                        )
+                    with ctrl_col2:
+                        stile_grafico = st.radio(
+                            "Stile grafico",
+                            ["Heatmap", "Barre raggruppate", "Barre impilate"],
+                            horizontal=True,
+                            key="macro_chart_style",
+                        )
+
+                    df_plot_m = df_macro_only[df_macro_only["Etichetta"].isin(selected_macros)].copy()
+                    if df_plot_m.empty:
+                        st.info("Seleziona almeno una Macro Categoria per visualizzare il grafico.")
+                    elif stile_grafico == "Heatmap":
+                        z_vals = df_plot_m[anni_cols_vis].astype(float).values
+                        text_vals = [[format_numero_it(v) for v in row] for row in z_vals]
+                        fig_macro = go.Figure(data=go.Heatmap(
+                            z=z_vals,
                             x=anni_cols_vis,
-                            y=y_vals,
-                            name=r_m["Etichetta"],
-                            mode="lines+markers",
-                            line=dict(width=2.5),
-                            marker=dict(size=8),
-                            hovertemplate=f"<b>{r_m['Etichetta']}</b> (%{{x}}): € %{{y:,.2f}}<extra></extra>",
+                            y=df_plot_m["Etichetta"].tolist(),
+                            text=text_vals,
+                            texttemplate="%{text}",
+                            colorscale="Tealgrn",
+                            hovertemplate="<b>%{y}</b><br>Anno %{x}: € %{z:,.2f}<extra></extra>",
                         ))
-
-                    if tipo_filtro == "Tutti":
-                        df_saldo_row = df_macro_anno_full[df_macro_anno_full["RigaTipo"] == "Saldo"]
-                        if not df_saldo_row.empty:
-                            r_s = df_saldo_row.iloc[0]
-                            y_saldo = [float(r_s[a]) for a in anni_cols_vis]
-                            fig_macro_line.add_trace(go.Scatter(
+                        fig_macro.update_layout(
+                            title="Intensità annuale per Macro Categoria (€)",
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            font=dict(size=12, color="#111827"),
+                            margin=dict(l=16, r=16, t=55, b=16),
+                            height=max(320, 42 * len(df_plot_m) + 120),
+                        )
+                        st.plotly_chart(fig_macro, use_container_width=True, config={"locale": "it", "displayModeBar": False})
+                    else:
+                        palette = ["#0f766e", "#2563eb", "#d97706", "#7c3aed", "#db2777", "#4f46e5", "#0891b2", "#65a30d"]
+                        fig_macro = go.Figure()
+                        for i, (_, r_m) in enumerate(df_plot_m.iterrows()):
+                            y_vals = [float(r_m[a]) for a in anni_cols_vis]
+                            fig_macro.add_trace(go.Bar(
                                 x=anni_cols_vis,
-                                y=y_saldo,
-                                name="Saldo Netto",
-                                mode="lines+markers",
-                                line=dict(color="#111827", width=3.5, dash="dash"),
-                                marker=dict(size=9, color="#111827"),
-                                hovertemplate="<b>Saldo Netto</b> (%{x}): € %{y:,.2f}<extra></extra>",
+                                y=y_vals,
+                                name=r_m["Etichetta"],
+                                marker=dict(color=palette[i % len(palette)], cornerradius=5),
+                                hovertemplate=f"<b>{r_m['Etichetta']}</b> (%{{x}}): € %{{y:,.2f}}<extra></extra>",
                             ))
 
-                    fig_macro_line.add_hline(y=0, line_dash="dot", line_color="#6b7280", line_width=1.2)
-                    fig_macro_line.update_layout(
-                        title="Andamento annuale per Macro Categoria",
-                        plot_bgcolor="rgba(0,0,0,0)",
-                        paper_bgcolor="rgba(0,0,0,0)",
-                        font=dict(size=12, color="#111827"),
-                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                        margin=dict(l=16, r=16, t=60, b=16),
-                        hovermode="x unified",
-                        separators=",.",
-                    )
-                    fig_macro_line.update_xaxes(title="Anno", showgrid=False)
-                    fig_macro_line.update_yaxes(
-                        title="Importo (€)",
-                        showgrid=True,
-                        gridcolor="rgba(107, 114, 128, 0.2)",
-                        griddash="dot",
-                        tickformat=",.2f",
-                    )
-                    st.plotly_chart(fig_macro_line, use_container_width=True, config={"locale": "it", "displayModeBar": False})
+                        if tipo_filtro == "Tutti" and stile_grafico == "Barre raggruppate":
+                            df_saldo_row = df_macro_anno_full[df_macro_anno_full["RigaTipo"] == "Saldo"]
+                            if not df_saldo_row.empty:
+                                r_s = df_saldo_row.iloc[0]
+                                y_saldo = [float(r_s[a]) for a in anni_cols_vis]
+                                fig_macro.add_trace(go.Scatter(
+                                    x=anni_cols_vis,
+                                    y=y_saldo,
+                                    name="Saldo Netto",
+                                    mode="lines+markers",
+                                    line=dict(color="#111827", width=3),
+                                    marker=dict(size=8, color="#111827"),
+                                    hovertemplate="<b>Saldo Netto</b> (%{x}): € %{y:,.2f}<extra></extra>",
+                                ))
+
+                        fig_macro.update_layout(
+                            title="Confronto annuale per Macro Categoria",
+                            barmode="stack" if stile_grafico == "Barre impilate" else "group",
+                            bargap=0.22,
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            font=dict(size=12, color="#111827"),
+                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                            margin=dict(l=16, r=16, t=60, b=16),
+                            hovermode="x unified",
+                            separators=",.",
+                        )
+                        fig_macro.update_xaxes(title="Anno", showgrid=False)
+                        fig_macro.update_yaxes(
+                            title="Importo (€)",
+                            showgrid=True,
+                            gridcolor="rgba(107, 114, 128, 0.2)",
+                            griddash="dot",
+                            tickformat=",.2f",
+                        )
+                        st.plotly_chart(fig_macro, use_container_width=True, config={"locale": "it", "displayModeBar": False})
 
             st.markdown("### 📊 Riepilogo mensile: Entrate, Uscite e Saldo Netto")
             df_chart_p = pd.DataFrame({
