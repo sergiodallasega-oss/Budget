@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -10,37 +11,41 @@ st.set_page_config(page_title="Budget Sergio", page_icon="Budget-images.png", la
 MESI_ITA = {
     1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile",
     5: "Maggio", 6: "Giugno", 7: "Luglio", 8: "Agosto",
-    9: "Settembre", 10: "Ottobre", 11: "Novembre", 12: "Dicembre"
+    9: "Settembre", 10: "Ottobre", 11: "Novembre", 12: "Dicembre",
 }
+NOME_MESE_TO_NUM = {v: k for k, v in MESI_ITA.items()}
 
 
-def parse_importo(val):
+def parse_importo(val) -> float:
     if pd.isna(val):
         return 0.0
     if isinstance(val, (int, float)):
         return float(val)
     s = str(val).strip().replace("€", "").replace(" ", "")
+    if not s:
+        return 0.0
     if "," in s and "." in s:
         s = s.replace(".", "").replace(",", ".")
     elif "," in s:
         s = s.replace(",", ".")
     try:
-        return float(s)
-    except ValueError:
+        return float(Decimal(s))
+    except Exception:
         return 0.0
 
 
-def format_importo_csv(val):
-    return f"{val:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+def format_importo_csv(val: float) -> str:
+    q = Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{q:.2f}".replace(".", ",")
 
 
-def format_numero_it(val):
+def format_numero_it(val) -> str:
     if pd.isna(val):
         return ""
     return f"{float(val):,.2f}".translate(str.maketrans({",": ".", ".": ","}))
 
 
-def format_euro_it(val):
+def format_euro_it(val) -> str:
     return f"€ {format_numero_it(val)}"
 
 
@@ -53,32 +58,60 @@ def load_data():
     )
     resp.raise_for_status()
     data = resp.json()
-    if "error" in data:
+    if isinstance(data, dict) and "error" in data:
         raise PermissionError(data["error"])
 
     df_cat = pd.DataFrame(data.get("categorie", []))
     df_mov = pd.DataFrame(data.get("movimenti", []))
 
+    if not df_cat.empty:
+        for col in ["Tipo", "Blocco", "Macro_Categoria", "Sottocategoria"]:
+            if col not in df_cat.columns:
+                df_cat[col] = ""
+            df_cat[col] = df_cat[col].astype(str).str.strip()
+            df_cat.loc[df_cat[col].isin(["", "nan", "None"]), col] = pd.NA
+
     if not df_mov.empty:
+        for col, default in [
+            ("Importo", 0.0),
+            ("Anno", 0),
+            ("Mese_Num", 0),
+            ("ID", 0),
+            ("Data_Inserimento", ""),
+            ("Note", ""),
+            ("Progressivo", 1),
+        ]:
+            if col not in df_mov.columns:
+                df_mov[col] = default
+
         df_mov["Importo_Num"] = df_mov["Importo"].apply(parse_importo)
         df_mov["Anno"] = pd.to_numeric(df_mov["Anno"], errors="coerce").fillna(0).astype(int)
         df_mov["Mese_Num"] = pd.to_numeric(df_mov["Mese_Num"], errors="coerce").fillna(0).astype(int)
         df_mov["ID_Num"] = pd.to_numeric(df_mov["ID"], errors="coerce").fillna(0).astype(int)
         df_mov["Data_Str"] = df_mov["Data_Inserimento"].astype(str).str[:10]
+        df_mov["Mese_Nome"] = df_mov["Mese_Num"].map(MESI_ITA).fillna("")
         df_mov["Periodo"] = df_mov.apply(
-            lambda r: f"{r['Mese_Num']:02d}/{r['Anno']}" if r["Anno"] > 0 and r["Mese_Num"] > 0 else str(r["Data_Str"])[0:7],
+            lambda r: f"{r['Mese_Num']:02d}/{r['Anno']}"
+            if r["Anno"] > 0 and 1 <= r["Mese_Num"] <= 12
+            else str(r["Data_Str"])[0:7],
             axis=1,
         )
     else:
-        for col, dtype in [("Importo_Num", float), ("ID_Num", int), ("Data_Str", str), ("Periodo", str)]:
-            df_mov[col] = pd.Series(dtype=dtype)
+        df_mov = pd.DataFrame(
+            columns=[
+                "ID_Num", "Data_Str", "Anno", "Mese_Num", "Mese_Nome", "Periodo",
+                "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria",
+                "Importo_Num", "Note", "Progressivo",
+            ]
+        )
 
     return df_cat, df_mov
 
 
-def send_action(payload):
-    payload["token"] = st.secrets["apps_script_token"]
-    resp = requests.post(st.secrets["apps_script_url"], json=payload, timeout=20)
+def send_action(payload: dict):
+    body = dict(payload)
+    body["token"] = st.secrets["apps_script_token"]
+    resp = requests.post(st.secrets["apps_script_url"], json=body, timeout=20)
     resp.raise_for_status()
     text = (resp.text or "").strip()
     if not text:
@@ -92,53 +125,42 @@ def send_action(payload):
     return result
 
 
+def build_row(mov_id, data_rif: date, tipo, blocco, macro, sottocat, importo: float, note: str, prog: int):
+    return [
+        int(mov_id),
+        data_rif.isoformat(),
+        int(data_rif.year),
+        int(data_rif.month),
+        MESI_ITA[data_rif.month],
+        blocco,
+        macro,
+        sottocat,
+        (note or "").strip(),
+        format_importo_csv(importo),
+        int(prog),
+        tipo,
+        macro,
+        sottocat,
+    ]
+
+
 def append_movimento(df_mov, anno, mese, tipo, blocco, macro, sottocat, importo, note):
     data_rif = date(anno, mese, 1)
     next_id = int(df_mov["ID_Num"].max()) + 1 if not df_mov.empty else 1
-    if not df_mov.empty:
+    if not df_mov.empty and "Progressivo" in df_mov.columns:
         mask = (df_mov["Anno"] == anno) & (df_mov["Mese_Num"] == mese)
         max_prog = pd.to_numeric(df_mov.loc[mask, "Progressivo"], errors="coerce").max()
         prog = int(max_prog) + 1 if pd.notna(max_prog) else 1
     else:
         prog = 1
-    row = [
-        next_id,
-        data_rif.isoformat(),
-        anno,
-        mese,
-        MESI_ITA[mese],
-        blocco,
-        macro,
-        sottocat,
-        note.strip(),
-        format_importo_csv(importo),
-        prog,
-        tipo,
-        macro,
-        sottocat,
-    ]
+    row = build_row(next_id, data_rif, tipo, blocco, macro, sottocat, importo, note, prog)
     send_action({"action": "append", "row": row})
 
 
-def update_movimento(row_orig, data_ins, tipo, blocco, macro, sottocat, importo, note):
+def update_movimento(row_orig, data_ins: date, tipo, blocco, macro, sottocat, importo, note):
     mov_id = int(row_orig["ID_Num"])
     prog = int(pd.to_numeric(row_orig.get("Progressivo", 1), errors="coerce") or 1)
-    row = [
-        mov_id,
-        data_ins.isoformat(),
-        data_ins.year,
-        data_ins.month,
-        MESI_ITA[data_ins.month],
-        blocco,
-        macro,
-        sottocat,
-        note.strip(),
-        format_importo_csv(importo),
-        prog,
-        tipo,
-        macro,
-        sottocat,
-    ]
+    row = build_row(mov_id, data_ins, tipo, blocco, macro, sottocat, importo, note, prog)
     send_action({"action": "update", "id": mov_id, "row": row})
 
 
@@ -154,8 +176,7 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
     if df_sub.empty:
         return pd.DataFrame()
 
-    mesi_presenti = sorted(df_sub["Mese_Num"].dropna().unique().astype(int).tolist())
-    mesi_presenti = [m for m in mesi_presenti if 1 <= m <= 12]
+    mesi_presenti = sorted(m for m in df_sub["Mese_Num"].dropna().unique().astype(int) if 1 <= m <= 12)
     nomi_mesi = [MESI_ITA[m] for m in mesi_presenti]
 
     def agg_mese(gruppo_df: pd.DataFrame) -> dict:
@@ -168,47 +189,18 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
 
     righe = []
     for tipo_val, g_tipo in df_sub.groupby("Tipo", sort=True):
-        for blocco_val, g_blocco in g_tipo.groupby("Blocco", sort=True):
-            for macro_val, g_macro in g_blocco.groupby("Macro_Categoria", sort=True):
-                for sub_val, g_sub in g_macro.groupby("Sottocategoria", sort=True):
-                    base_vals = agg_mese(g_sub)
-                    righe.append({
-                        "Voce": f"    • {sub_val}",
-                        "Tipo": tipo_val,
-                        "Blocco": blocco_val,
-                        "Macro Categoria": macro_val,
-                        "Sottocategoria": sub_val,
-                        "Livello": "Dettaglio",
-                        **base_vals,
-                    })
-
-                macro_vals = agg_mese(g_macro)
-                righe.append({
-                    "Voce": f"  ▸ Totale {macro_val}",
-                    "Tipo": tipo_val,
-                    "Blocco": blocco_val,
-                    "Macro Categoria": macro_val,
-                    "Sottocategoria": "",
-                    "Livello": "Subtotale Macro",
-                    **macro_vals,
-                })
-
-            blocco_vals = agg_mese(g_blocco)
+        for _, g_macro in g_tipo.groupby("Macro_Categoria", sort=True):
+            macro_nome = g_macro["Macro_Categoria"].iloc[0]
             righe.append({
-                "Voce": f"■ Totale Blocco: {blocco_val}",
+                "Voce": f"▸ {macro_nome}",
                 "Tipo": tipo_val,
-                "Blocco": blocco_val,
-                "Macro Categoria": "",
-                "Sottocategoria": "",
-                "Livello": "Subtotale Blocco",
-                **blocco_vals,
+                "Livello": "Subtotale Macro",
+                **agg_mese(g_macro),
             })
 
     ent_mese = df_anno_base[df_anno_base["Tipo"] == "Entrate"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
     usc_mese = df_anno_base[df_anno_base["Tipo"] == "Uscite"].groupby("Mese_Num")["Importo_Num"].sum().to_dict()
-    saldo_vals = {}
-    for m in mesi_presenti:
-        saldo_vals[MESI_ITA[m]] = float(ent_mese.get(m, 0.0)) - float(usc_mese.get(m, 0.0))
+    saldo_vals = {MESI_ITA[m]: float(ent_mese.get(m, 0.0)) - float(usc_mese.get(m, 0.0)) for m in mesi_presenti}
     tot_saldo = sum(saldo_vals.values())
     saldo_vals["Totale Anno"] = tot_saldo
     saldo_vals["Media Mensile"] = tot_saldo / max(len(mesi_presenti), 1)
@@ -216,16 +208,12 @@ def build_riepilogo_con_subtotali(df_anno_base: pd.DataFrame, tipo_filtro: str) 
     righe.append({
         "Voce": "⚖️ SALDO NETTO MENSILE (Entrate - Uscite)",
         "Tipo": "Riepilogo",
-        "Blocco": "",
-        "Macro Categoria": "",
-        "Sottocategoria": "",
         "Livello": "Saldo Netto",
         **saldo_vals,
     })
 
-    colonne_finali = ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
-    df_out = pd.DataFrame(righe)
-    return df_out[colonne_finali]
+    colonne_finali = ["Voce", "Tipo", "Livello"] + nomi_mesi + ["Totale Anno", "Media Mensile"]
+    return pd.DataFrame(righe)[colonne_finali]
 
 
 st.title("📊 Budget Sergio — Web App")
@@ -263,49 +251,48 @@ with tab_ins:
             format_func=lambda m: f"{m:02d} - {MESI_ITA[m]}",
         )
 
-    df_cat_clean = df_cat.dropna(subset=["Sottocategoria"]).copy()
-    conteggio_sub = df_cat_clean["Sottocategoria"].value_counts()
+    df_cat_clean = df_cat.dropna(subset=["Sottocategoria"]).copy() if not df_cat.empty else pd.DataFrame()
+    if df_cat_clean.empty:
+        st.warning("Nessuna categoria valida trovata nel foglio Categorie.")
+    else:
+        conteggio_sub = df_cat_clean["Sottocategoria"].value_counts()
+        opzioni_micro = {}
+        for _, r in df_cat_clean.sort_values("Sottocategoria").iterrows():
+            sub_nome = str(r["Sottocategoria"]).strip()
+            macro_nome = "" if pd.isna(r["Macro_Categoria"]) else str(r["Macro_Categoria"]).strip()
+            etichetta = f"{sub_nome} ({macro_nome})" if conteggio_sub[sub_nome] > 1 and macro_nome else sub_nome
+            opzioni_micro[etichetta] = {
+                "tipo": "" if pd.isna(r["Tipo"]) else str(r["Tipo"]).strip(),
+                "blocco": "" if pd.isna(r["Blocco"]) else str(r["Blocco"]).strip(),
+                "macro": macro_nome,
+                "sottocat": sub_nome,
+            }
 
-    opzioni_micro = {}
-    for _, r in df_cat_clean.sort_values("Sottocategoria").iterrows():
-        sub_nome = str(r["Sottocategoria"]).strip()
-        etichetta = f"{sub_nome} ({r['Macro_Categoria']})" if conteggio_sub[sub_nome] > 1 else sub_nome
-        opzioni_micro[etichetta] = {
-            "tipo": r["Tipo"],
-            "blocco": r["Blocco"],
-            "macro": r["Macro_Categoria"],
-            "sottocat": sub_nome,
-        }
+        c3, c4 = st.columns([2, 1])
+        with c3:
+            micro_scelta = st.selectbox("Categoria (Microcategoria)", list(opzioni_micro.keys()))
+        with c4:
+            importo_val = st.number_input("Importo (€)", min_value=0.0, step=1.0, format="%.2f")
 
-    c3, c4 = st.columns([2, 1])
-    with c3:
-        micro_scelta = st.selectbox("Categoria (Microcategoria)", list(opzioni_micro.keys()))
-    with c4:
-        importo_val = st.number_input("Importo (€)", min_value=0.0, step=1.0, format="%.2f")
+        dati_cat = opzioni_micro[micro_scelta]
+        st.caption(f"Gerarchia: **{dati_cat['tipo']}** › {dati_cat['blocco']} › {dati_cat['macro']}")
+        note_val = st.text_input("Note (opzionale)")
 
-    dati_cat = opzioni_micro[micro_scelta]
-    st.caption(f"Gerarchia: **{dati_cat['tipo']}** › {dati_cat['blocco']} › {dati_cat['macro']}")
-
-    note_val = st.text_input("Note (opzionale)")
-
-    if st.button("Salva movimento su Google Sheets", type="primary", width="stretch"):
-        if importo_val <= 0:
-            st.warning("Inserisci un importo maggiore di zero.")
-        else:
-            append_movimento(
-                df_mov,
-                anno_ins,
-                mese_ins,
-                dati_cat["tipo"],
-                dati_cat["blocco"],
-                dati_cat["macro"],
-                dati_cat["sottocat"],
-                importo_val,
-                note_val,
-            )
-            st.cache_data.clear()
-            st.success("Movimento salvato correttamente!")
-            st.rerun()
+        if st.button("Salva movimento su Google Sheets", type="primary", use_container_width=True):
+            if importo_val <= 0:
+                st.warning("Inserisci un importo maggiore di zero.")
+            else:
+                try:
+                    append_movimento(
+                        df_mov, anno_ins, mese_ins,
+                        dati_cat["tipo"], dati_cat["blocco"], dati_cat["macro"], dati_cat["sottocat"],
+                        importo_val, note_val,
+                    )
+                    st.cache_data.clear()
+                    st.success("Movimento salvato correttamente!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Errore durante il salvataggio: {e}")
 
     st.divider()
     st.subheader("🕒 Ultimi movimenti inseriti")
@@ -321,7 +308,7 @@ with tab_ins:
                 "Sottocategoria": "Categoria",
                 "Importo_Num": "Importo (€)",
             }),
-            width="stretch",
+            use_container_width=True,
             hide_index=True,
         )
 
@@ -332,7 +319,7 @@ with tab_storico:
     else:
         f1, f2, f3 = st.columns(3)
         with f1:
-            anni_st = ["Tutti"] + sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+            anni_st = ["Tutti"] + sorted([a for a in df_mov["Anno"].unique() if a > 0], reverse=True)
             anno_st = st.selectbox("Anno", anni_st, key="st_anno")
         with f2:
             mesi_st = ["Tutti"] + [MESI_ITA[m] for m in range(1, 13)]
@@ -344,13 +331,13 @@ with tab_storico:
         if anno_st != "Tutti":
             df_st = df_st[df_st["Anno"] == anno_st]
         if mese_st != "Tutti":
-            df_st = df_st[df_st["Mese"] == mese_st]
+            df_st = df_st[df_st["Mese_Num"] == NOME_MESE_TO_NUM[mese_st]]
         if cerca_txt.strip():
             q = cerca_txt.strip().lower()
             mask_q = (
-                df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q)
-                | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q)
-                | df_st["Note"].astype(str).str.lower().str.contains(q)
+                df_st["Macro_Categoria"].astype(str).str.lower().str.contains(q, na=False)
+                | df_st["Sottocategoria"].astype(str).str.lower().str.contains(q, na=False)
+                | df_st["Note"].astype(str).str.lower().str.contains(q, na=False)
             )
             df_st = df_st[mask_q]
 
@@ -358,7 +345,7 @@ with tab_storico:
         colonne_vis = ["ID_Num", "Periodo", "Tipo", "Blocco", "Macro_Categoria", "Sottocategoria", "Importo_Num", "Note"]
         st.dataframe(
             df_st_vis[colonne_vis].rename(columns={"ID_Num": "ID", "Importo_Num": "Importo (€)"}),
-            width="stretch",
+            use_container_width=True,
             hide_index=True,
         )
 
@@ -367,10 +354,12 @@ with tab_storico:
 
         if df_st.empty:
             st.info("Nessun movimento corrisponde ai filtri sopra.")
+        elif df_cat.empty:
+            st.warning("Categorie non disponibili per la modifica.")
         else:
             opzioni_mov = {
                 int(r["ID_Num"]): f"ID {int(r['ID_Num'])} | {r['Periodo']} | {r['Macro_Categoria']} - {r['Sottocategoria']} | € {r['Importo_Num']:.2f}"
-                for _, r in df_st.head(50).iterrows()
+                for _, r in df_st_vis.iterrows()
             }
             id_scelto = st.selectbox(
                 "Seleziona movimento (mostrati i primi 50 filtrati)",
@@ -393,26 +382,22 @@ with tab_storico:
                 edit_tipo = st.selectbox("Tipo", tipi_ed, index=idx_tipo, key=f"ed_tipo_{id_scelto}")
             with ec3:
                 edit_imp = st.number_input(
-                    "Importo (€)",
-                    min_value=0.0,
-                    value=float(riga_sel["Importo_Num"]),
-                    step=1.0,
-                    format="%.2f",
-                    key=f"ed_imp_{id_scelto}",
+                    "Importo (€)", min_value=0.0, value=float(riga_sel["Importo_Num"]),
+                    step=1.0, format="%.2f", key=f"ed_imp_{id_scelto}",
                 )
 
             df_e1 = df_cat[df_cat["Tipo"] == edit_tipo]
-            blocchi_ed = sorted(df_e1["Blocco"].dropna().unique().tolist())
+            blocchi_ed = sorted(df_e1["Blocco"].dropna().unique().tolist()) or [""]
             idx_blocco = blocchi_ed.index(riga_sel["Blocco"]) if riga_sel["Blocco"] in blocchi_ed else 0
             edit_blocco = st.selectbox("Blocco", blocchi_ed, index=idx_blocco, key=f"ed_blocco_{id_scelto}")
 
             df_e2 = df_e1[df_e1["Blocco"] == edit_blocco]
-            macro_ed = sorted(df_e2["Macro_Categoria"].dropna().unique().tolist())
+            macro_ed = sorted(df_e2["Macro_Categoria"].dropna().unique().tolist()) or [""]
             idx_macro = macro_ed.index(riga_sel["Macro_Categoria"]) if riga_sel["Macro_Categoria"] in macro_ed else 0
             edit_macro = st.selectbox("Macro Categoria", macro_ed, index=idx_macro, key=f"ed_macro_{id_scelto}")
 
             df_e3 = df_e2[df_e2["Macro_Categoria"] == edit_macro]
-            sub_ed = sorted(df_e3["Sottocategoria"].dropna().unique().tolist())
+            sub_ed = sorted(df_e3["Sottocategoria"].dropna().unique().tolist()) or [""]
             idx_sub = sub_ed.index(riga_sel["Sottocategoria"]) if riga_sel["Sottocategoria"] in sub_ed else 0
             edit_sub = st.selectbox("Sottocategoria", sub_ed, index=idx_sub, key=f"ed_sub_{id_scelto}")
 
@@ -421,17 +406,20 @@ with tab_storico:
 
             b_upd, b_del = st.columns(2)
             with b_upd:
-                if st.button("💾 Salva modifiche", type="primary", width="stretch"):
+                if st.button("💾 Salva modifiche", type="primary", use_container_width=True):
                     if edit_imp <= 0:
                         st.warning("L'importo deve essere maggiore di zero.")
                     else:
-                        update_movimento(riga_sel, edit_data, edit_tipo, edit_blocco, edit_macro, edit_sub, edit_imp, edit_note)
-                        st.cache_data.clear()
-                        st.success(f"Movimento ID {id_scelto} aggiornato!")
-                        st.rerun()
+                        try:
+                            update_movimento(riga_sel, edit_data, edit_tipo, edit_blocco, edit_macro, edit_sub, edit_imp, edit_note)
+                            st.cache_data.clear()
+                            st.success(f"Movimento ID {id_scelto} aggiornato!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Errore durante l'aggiornamento: {e}")
             with b_del:
                 conferma_del = st.checkbox("Conferma eliminazione definitiva", key=f"chk_del_{id_scelto}")
-                if st.button("🗑️ Elimina movimento", disabled=not conferma_del, width="stretch"):
+                if st.button("🗑️ Elimina movimento", disabled=not conferma_del, use_container_width=True):
                     try:
                         delete_movimento(id_scelto)
                         st.cache_data.clear()
@@ -445,7 +433,7 @@ with tab_pivot:
     if df_mov.empty:
         st.info("Nessun movimento presente.")
     else:
-        anni_disp = sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+        anni_disp = sorted([a for a in df_mov["Anno"].unique() if a > 0], reverse=True)
         col_a, col_b = st.columns(2)
         with col_a:
             anno_sel = st.selectbox("Seleziona anno", anni_disp, key="pivot_anno")
@@ -460,37 +448,26 @@ with tab_pivot:
             if pivot_display.empty:
                 st.info("Nessun dato per i filtri selezionati.")
             else:
-                num_cols = [
-                    c for c in pivot_display.columns
-                    if c not in ["Voce", "Tipo", "Blocco", "Macro Categoria", "Livello"]
-                ]
+                num_cols = [c for c in pivot_display.columns if c not in ["Voce", "Tipo", "Livello"]]
 
                 def stile_celle_entrate_uscite(row):
                     liv = row["Livello"]
                     tipo_r = row["Tipo"]
-                    peso = " font-weight: 700;" if liv in ("Subtotale Blocco", "Subtotale Macro", "Saldo Netto") else ""
+                    peso = " font-weight: 700;"
                     base_cell = f"color: #111827; background-color: #ffffff;{peso}"
                     stili = []
-
                     for col in pivot_display.columns:
                         if col not in num_cols:
                             stili.append(base_cell)
                             continue
-
                         val = row[col]
                         if liv == "Saldo Netto":
-                            if val > 0:
-                                stili.append("color: #111827; background-color: #bbf7d0; font-weight: 700;")
-                            elif val < 0:
-                                stili.append("color: #111827; background-color: #fecaca; font-weight: 700;")
-                            else:
-                                stili.append("color: #111827; background-color: #f3f4f6; font-weight: 700;")
+                            bg = "#bbf7d0" if val > 0 else ("#fecaca" if val < 0 else "#f3f4f6")
+                            stili.append(f"color: #111827; background-color: {bg}; font-weight: 700;")
                         elif tipo_r == "Entrate":
-                            bg = "#dcfce7" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#f0fdf4"
-                            stili.append(f"color: #111827; background-color: {bg};{peso}")
+                            stili.append(f"color: #111827; background-color: #dcfce7;{peso}")
                         elif tipo_r == "Uscite":
-                            bg = "#fee2e2" if liv in ("Subtotale Blocco", "Subtotale Macro") else "#fef2f2"
-                            stili.append(f"color: #111827; background-color: {bg};{peso}")
+                            stili.append(f"color: #111827; background-color: #fee2e2;{peso}")
                         else:
                             stili.append(base_cell)
                     return stili
@@ -502,7 +479,15 @@ with tab_pivot:
                     .set_properties(**{"text-align": "right"}, subset=num_cols)
                     .set_properties(**{"text-align": "left"}, subset=["Voce"])
                 )
-                st.dataframe(styled, width="stretch", hide_index=True)
+                st.dataframe(
+                    styled,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "Tipo": None,
+                        "Livello": None,
+                    },
+                )
 
             ent_anno = df_anno_base[df_anno_base["Tipo"] == "Entrate"]["Importo_Num"].sum()
             usc_anno = df_anno_base[df_anno_base["Tipo"] == "Uscite"]["Importo_Num"].sum()
@@ -514,22 +499,15 @@ with tab_pivot:
             m3.metric("Saldo Netto", format_euro_it(saldo_anno), delta=format_euro_it(saldo_anno))
 
             st.markdown("### 🧩 Riepilogo per Blocco, Totale e Differenza Mensile")
-            mesi_ordinati = sorted(df_anno_base["Mese_Num"].dropna().unique().astype(int).tolist())
-            mesi_ordinati = [m for m in mesi_ordinati if 1 <= m <= 12]
+            mesi_ordinati = sorted(m for m in df_anno_base["Mese_Num"].dropna().unique().astype(int) if 1 <= m <= 12)
             nomi_mesi_p = [MESI_ITA[m] for m in mesi_ordinati]
 
-            df_blocco_src = df_anno_base.copy()
-            if tipo_filtro != "Tutti":
-                df_blocco_src = df_blocco_src[df_blocco_src["Tipo"] == tipo_filtro]
+            df_blocco_src = df_anno_base if tipo_filtro == "Tutti" else df_anno_base[df_anno_base["Tipo"] == tipo_filtro]
 
             righe_blocchi = []
             for (t_val, b_val), grp in df_blocco_src.groupby(["Tipo", "Blocco"], sort=True):
                 per_m = grp.groupby("Mese_Num")["Importo_Num"].sum().to_dict()
-                riga_b = {
-                    "Tipo": t_val,
-                    "Blocco": b_val,
-                    "RigaTipo": t_val,
-                }
+                riga_b = {"Tipo": t_val, "Blocco": b_val, "RigaTipo": t_val}
                 for m in mesi_ordinati:
                     riga_b[MESI_ITA[m]] = float(per_m.get(m, 0.0))
                 riga_b["Totale"] = sum(riga_b[MESI_ITA[m]] for m in mesi_ordinati)
@@ -561,29 +539,22 @@ with tab_pivot:
             mesi_e_tot = nomi_mesi_p + ["Totale"]
 
             def stile_blocchi_entrate_uscite(row):
-                idx_r = row.name
-                r_tipo = df_blocchi_full.loc[idx_r, "RigaTipo"]
+                r_tipo = df_blocchi_full.loc[row.name, "RigaTipo"]
                 peso = " font-weight: 700;" if r_tipo in ("Entrate", "Uscite", "Differenza") else ""
                 base_cell = f"color: #111827; background-color: #ffffff;{peso}"
                 stili = []
-
                 for col in cols_blocco:
                     if col not in mesi_e_tot:
                         stili.append(base_cell)
                         continue
-
                     val = row[col]
                     if r_tipo == "Entrate":
                         stili.append("color: #111827; background-color: #dcfce7; font-weight: 600;")
                     elif r_tipo == "Uscite":
                         stili.append("color: #111827; background-color: #fee2e2; font-weight: 600;")
                     elif r_tipo == "Differenza":
-                        if val > 0:
-                            stili.append("color: #111827; background-color: #bbf7d0; font-weight: 700;")
-                        elif val < 0:
-                            stili.append("color: #111827; background-color: #fecaca; font-weight: 700;")
-                        else:
-                            stili.append("color: #111827; background-color: #f3f4f6; font-weight: 700;")
+                        bg = "#bbf7d0" if val > 0 else ("#fecaca" if val < 0 else "#f3f4f6")
+                        stili.append(f"color: #111827; background-color: {bg}; font-weight: 700;")
                     else:
                         stili.append(base_cell)
                 return stili
@@ -595,7 +566,7 @@ with tab_pivot:
                 .set_properties(**{"text-align": "right"}, subset=mesi_e_tot)
                 .set_properties(**{"text-align": "left"}, subset=["Tipo", "Blocco"])
             )
-            st.dataframe(styled_blocchi, width="stretch", hide_index=True)
+            st.dataframe(styled_blocchi, use_container_width=True, hide_index=True)
 
             st.markdown("### 📊 Riepilogo mensile: Entrate, Uscite e Saldo Netto")
             df_chart_p = pd.DataFrame({
@@ -607,27 +578,18 @@ with tab_pivot:
 
             fig_pivot = go.Figure()
             fig_pivot.add_trace(go.Bar(
-                x=df_chart_p["Mese"],
-                y=df_chart_p["Entrate"],
-                name="Entrate",
-                marker=dict(color="#16a34a", cornerradius=6),
-                opacity=0.88,
+                x=df_chart_p["Mese"], y=df_chart_p["Entrate"], name="Entrate",
+                marker=dict(color="#16a34a", cornerradius=6), opacity=0.88,
                 hovertemplate="<b>Entrate</b> (%{x}): € %{y:,.2f}<extra></extra>",
             ))
             fig_pivot.add_trace(go.Bar(
-                x=df_chart_p["Mese"],
-                y=df_chart_p["Uscite"],
-                name="Uscite",
-                marker=dict(color="#dc2626", cornerradius=6),
-                opacity=0.88,
+                x=df_chart_p["Mese"], y=df_chart_p["Uscite"], name="Uscite",
+                marker=dict(color="#dc2626", cornerradius=6), opacity=0.88,
                 hovertemplate="<b>Uscite</b> (%{x}): € %{y:,.2f}<extra></extra>",
             ))
             fig_pivot.add_trace(go.Scatter(
-                x=df_chart_p["Mese"],
-                y=df_chart_p["Saldo Netto"],
-                name="Saldo Netto",
-                mode="lines+markers",
-                line=dict(color="#111827", width=3, shape="spline", smoothing=0.6),
+                x=df_chart_p["Mese"], y=df_chart_p["Saldo Netto"], name="Saldo Netto",
+                mode="lines+markers", line=dict(color="#111827", width=3, shape="spline", smoothing=0.6),
                 marker=dict(
                     size=9,
                     color=["#16a34a" if v >= 0 else "#dc2626" for v in df_chart_p["Saldo Netto"]],
@@ -635,38 +597,24 @@ with tab_pivot:
                 ),
                 hovertemplate="<b>Saldo Netto</b> (%{x}): € %{y:,.2f}<extra></extra>",
             ))
-
             fig_pivot.add_hline(y=0, line_dash="dash", line_color="#6b7280", line_width=1.2)
-
             fig_pivot.update_layout(
-                barmode="group",
-                bargap=0.28,
-                bargroupgap=0.1,
-                plot_bgcolor="rgba(0,0,0,0)",
-                paper_bgcolor="rgba(0,0,0,0)",
+                barmode="group", bargap=0.28, bargroupgap=0.1,
+                plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
                 font=dict(size=12, color="#111827"),
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                margin=dict(l=16, r=16, t=45, b=16),
-                hovermode="x unified",
-                separators=",.",
+                margin=dict(l=16, r=16, t=45, b=16), hovermode="x unified", separators=",.",
             )
             fig_pivot.update_xaxes(showgrid=False)
-            fig_pivot.update_yaxes(
-                title="Importo (€)",
-                showgrid=True,
-                gridcolor="rgba(107, 114, 128, 0.2)",
-                griddash="dot",
-                tickformat=",.2f",
-            )
-
-            st.plotly_chart(fig_pivot, width="stretch", config={"locale": "it", "displayModeBar": False})
+            fig_pivot.update_yaxes(title="Importo (€)", showgrid=True, gridcolor="rgba(107, 114, 128, 0.2)", griddash="dot", tickformat=",.2f")
+            st.plotly_chart(fig_pivot, use_container_width=True, config={"locale": "it", "displayModeBar": False})
 
 with tab_grafici:
     st.subheader("Analisi grafica")
     if df_mov.empty:
         st.info("Nessun dato disponibile per i grafici.")
     else:
-        anni_g = sorted(df_mov["Anno"].unique().tolist(), reverse=True)
+        anni_g = sorted([a for a in df_mov["Anno"].unique() if a > 0], reverse=True)
         anno_g_sel = st.selectbox("Anno di riferimento", anni_g, key="anno_grafici")
         df_g = df_mov[df_mov["Anno"] == anno_g_sel].copy()
         df_g["Mese_Ord"] = df_g["Mese_Num"].map(MESI_ITA)
@@ -677,15 +625,11 @@ with tab_grafici:
             .sort_values("Mese_Num")
         )
         fig_bar = px.bar(
-            mensile,
-            x="Mese_Ord",
-            y="Importo_Num",
-            color="Tipo",
-            barmode="group",
+            mensile, x="Mese_Ord", y="Importo_Num", color="Tipo", barmode="group",
             title=f"Entrate vs Uscite per mese ({anno_g_sel})",
             labels={"Mese_Ord": "Mese", "Importo_Num": "Importo (€)"},
         )
-        st.plotly_chart(fig_bar, width="stretch")
+        st.plotly_chart(fig_bar, use_container_width=True)
 
         usc_macro = (
             df_g[df_g["Tipo"] == "Uscite"]
@@ -694,9 +638,7 @@ with tab_grafici:
         )
         if not usc_macro.empty:
             fig_pie = px.pie(
-                usc_macro,
-                values="Importo_Num",
-                names="Macro_Categoria",
+                usc_macro, values="Importo_Num", names="Macro_Categoria",
                 title=f"Ripartizione Uscite per Macro Categoria ({anno_g_sel})",
             )
-            st.plotly_chart(fig_pie, width="stretch")
+            st.plotly_chart(fig_pie, use_container_width=True)
